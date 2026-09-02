@@ -15,9 +15,17 @@ Two things at once:
 
 The homelab is where the work happens. AWS is the target the work is measured against. Every major decision is recorded with what we chose, what we rejected, why, and how the design would change on AWS.
 
-## Honesty statement
+## Scope and constraints
 
-This laptop is one physical machine. Nothing built here is high availability. Three Kubernetes nodes on one host teach scheduling, replication, rescheduling and failure recovery, and they teach them well, but the host is a single point of failure and so is its disk, its power supply and its NIC. Anywhere this repository says "HA" it means **simulated HA** unless it explicitly says **real HA**. The full gap analysis lives in `docs/01-architecture/architecture-and-budget.md`.
+The homelab runs on a single physical laptop. Multi-node Kubernetes behaviour is real and
+demonstrable here: scheduling, replication, pod rescheduling on node failure, rolling
+updates, recovery. Physical redundancy is not, because there is one host, one disk, one
+power supply and one NIC.
+
+This repository therefore distinguishes **simulated HA** from **real HA** throughout, and
+the AWS reference architecture shows what the same platform looks like across three
+Availability Zones. The full comparison is in
+`docs/01-architecture/architecture-and-budget.md`.
 
 ## Layout
 
