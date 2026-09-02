@@ -40,4 +40,11 @@ PROGRESS.md          master progress tracker
 
 ## Status
 
-Phase 0, Requirements. Nothing has been installed. Nothing has been built.
+**Phase 2 complete. Phase 6 (Kubernetes) in progress.**
+
+Two hardened Ubuntu 24.04 nodes running a two-node K3s cluster with embedded etcd, correct
+multi-homed networking, key-only SSH, per-host firewalls and unattended security patching.
+First workload deployed with a readiness probe and resource requests, then verified against
+deliberately injected faults.
+
+Not yet built: Ingress, persistent storage, Helm, GitOps, observability, CI/CD, Terraform.
