@@ -1,0 +1,32 @@
+# --- Credentials. Never commit. ---
+Lab_info.txt
+*secrets*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ecdsa*
+id_ed25519*
+kubeconfig
+*.kubeconfig
+node-token
+*.token
+.env
+.env.*
+
+# --- VM and disk artifacts ---
+*.vdi
+*.vmdk
+*.vbox
+*.vbox-prev
+*.sav
+*.iso
+
+# --- OS and editor noise ---
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+*.bak

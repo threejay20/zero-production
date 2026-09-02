@@ -1,0 +1,35 @@
+# Zero_Production
+
+Building a startup's entire cloud infrastructure and DevOps platform from Day 0 to production, and learning to think like the Senior DevOps Engineer who owns it.
+
+**Fictional employer:** Kavira Technologies
+**Product:** ShiftPilot, workforce scheduling and time-tracking SaaS
+**My role:** Employee #20, first and only Senior DevOps Engineer
+
+## What this repository is
+
+Two things at once:
+
+1. A **reference AWS production architecture**, designed the way a real platform for this company would be designed.
+2. A **homelab implementation** that approximates it with free and open-source software on a single HP ENVY 17 laptop (i7-1260P, 16 GB RAM, Windows 11 Home).
+
+The homelab is where the work happens. AWS is the target the work is measured against. Every major decision is recorded with what we chose, what we rejected, why, and how the design would change on AWS.
+
+## Honesty statement
+
+This laptop is one physical machine. Nothing built here is high availability. Three Kubernetes nodes on one host teach scheduling, replication, rescheduling and failure recovery, and they teach them well, but the host is a single point of failure and so is its disk, its power supply and its NIC. Anywhere this repository says "HA" it means **simulated HA** unless it explicitly says **real HA**. The full gap analysis lives in `docs/01-architecture/architecture-and-budget.md`.
+
+## Layout
+
+```
+docs/
+  00-charter/        company profile, requirements, roadmap and repo strategy
+  01-architecture/   AWS reference, homelab design, resource budget, tech selection
+  decisions/         Architecture Decision Records
+assignments/         work assigned to me, phase by phase
+PROGRESS.md          master progress tracker
+```
+
+## Status
+
+Phase 0, Requirements. Nothing has been installed. Nothing has been built.

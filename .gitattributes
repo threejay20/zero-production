@@ -1,0 +1,8 @@
+# Everything is LF, both in the repo and in the working copy.
+# These files get copied onto Linux nodes; CRLF breaks shell scripts.
+* text=auto eol=lf
+
+# Windows-native scripts keep CRLF
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
