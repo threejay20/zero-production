@@ -203,93 +203,192 @@ Deliberately chosen to avoid collisions with the existing home LAN at 192.168.25
 
 ## Part 3. Homelab resource budget
 
-The most important table in this repository. It is the reason we will not deploy things merely because they look good on a CV.
+**Revised 2026-09-07 against measured values.**
+
+The original version of this section was written before the lab existed. It assumed
+three virtual machines and a workload budget of 4.85 GB. The lab as built has two
+virtual machines and a measured workload capacity of 2.19 GB. The estimate was wrong
+by 55 percent, and every profile built on top of it was wrong with it.
+
+The correction is recorded at the end of this part rather than deleted, because how
+the number went wrong is more useful than the number.
+
+Every figure below is labelled **measured** or **estimated**. Measured figures carry
+the date they were taken. An estimate that has never been checked against a running
+system is a hypothesis, and this section previously treated hypotheses as facts.
 
 ### Host allocation
 
-| Consumer | RAM | Notes |
+| Consumer | RAM | Source |
 | --- | --- | --- |
-| Windows 11 + Explorer + Defender | 3.5 GB | Measured at idle; **verify on the real machine** |
-| Browser, VS Code, Teams, Slack | 2.5 GB | Realistic working set |
-| Safety headroom, to avoid paging | 1.5 GB | Once Windows starts swapping, the whole lab feels broken and you will misdiagnose it as a Kubernetes problem |
-| **Available for the lab** | **8.5 GB** | |
-| Baseline VM allocation | 6.5 GB | 2.5 + 2.0 + 2.0 |
-| **Remaining slack** | **2.0 GB** | Absorbs hypervisor overhead and temporary spikes |
+| Total physical | 16 GB | **Measured**, A0-01 |
+| Windows plus normal working applications | ~13.1 GB | **Measured** 2026-08-28: 2.89 GB available of 16 GB at working idle |
+| **Available for the lab at working idle** | **~2.9 GB** | **Measured** 2026-08-28 |
+| VM allocation as built | 3.5 GB | zp-cp-1 2048 MB, zp-w-1 1536 MB |
+| Available after closing working applications | not yet measured | **TODO**, run `lab-mode.ps1` and record |
 
-CPU: the i7-1260P has 4 performance cores plus 8 efficiency cores, 16 threads total. Allocating 6 vCPU across three VMs leaves the host 10 threads. Comfortable. CPU is not our constraint; RAM is.
+**The first finding falls straight out of that table.** The lab allocates more memory
+than the host has spare at a normal working idle. The lab and a full desktop working
+set do not both fit. That is what `lab-mode.ps1` exists for, and running it is not
+optional housekeeping, it is a prerequisite for the lab behaving correctly. A host
+that starts paging makes every guest look broken, and the failure will be
+misdiagnosed as a Kubernetes problem.
 
-Disk: roughly 442 GB free.
+CPU has not been a constraint at any point. The i7-1260P has 4 performance cores plus
+8 efficiency cores, 16 threads total. RAM is the binding constraint and CPU is not
+tracked here.
 
-| Consumer | Size |
-| --- | --- |
-| Three VM disks, thin provisioned, 40 GB cap each | ~60 GB actual |
-| Container images and registry cache | 25 GB |
-| Prometheus TSDB, 15 day retention | 2 GB |
-| Loki, 7 day retention | 3 GB |
-| PostgreSQL data plus local backups | 10 GB |
-| MinIO object data | 15 GB |
-| ISOs and base images | 15 GB |
-| **Total** | **~130 GB**, leaving over 300 GB free |
+Disk: roughly 442 GB free, and not a constraint.
 
-Disk is not a constraint either. Keep at least 15 percent of C: free so Windows stays healthy.
-
-### Inside the cluster: what fits
-
-Of the 6.5 GB in VMs, Kubernetes itself takes a cut before any of our workloads run.
-
-| Consumer | RAM |
-| --- | --- |
-| K3s server components, CoreDNS, metrics-server | 900 MB |
-| kubelet + containerd, per node, x3 | 750 MB |
-| **Left for our workloads** | **~4.85 GB** |
-
-Now the shopping list:
-
-| Component | RAM | Profile |
+| Consumer | Size | Source |
 | --- | --- | --- |
-| ingress-nginx | 150 MB | core |
-| cert-manager | 100 MB | core |
-| ShiftPilot api, 2 replicas | 500 MB | core |
-| ShiftPilot web, 2 replicas | 200 MB | core |
-| ShiftPilot worker | 200 MB | core |
-| PostgreSQL | 512 MB | core |
-| Redis | 128 MB | core |
-| NATS JetStream | 128 MB | core |
-| MinIO, single node | 512 MB | core |
-| **core subtotal** | **~2.43 GB** | always on |
-| Prometheus, 15 d, tuned scrape | 800 MB | observability |
-| Grafana | 200 MB | observability |
-| Loki, single binary, filesystem | 350 MB | observability |
-| Alertmanager | 60 MB | observability |
-| **observability subtotal** | **~1.41 GB** | |
-| Argo CD, full stack | 700 MB | gitops |
-| Vault, standalone | 200 MB | security |
-| Trivy Operator | 250 MB | security |
-| Kyverno | 300 MB | security |
-| **security subtotal** | **~750 MB** | |
+| Two VM disks, thin provisioned, 40 GB cap each | ~40 GB actual | Estimated |
+| Container images and registry cache | 25 GB | Estimated |
+| Prometheus TSDB, reduced retention | 1 GB | Estimated |
+| Loki, reduced retention | 1 GB | Estimated |
+| PostgreSQL data plus local backups | 10 GB | Estimated |
+| ISOs and base images | 15 GB | Estimated |
+| **Total** | **~92 GB**, leaving over 350 GB free | |
 
-### The finding, stated plainly
+Keep at least 15 percent of C: free so Windows stays healthy.
 
-core + observability + gitops + security = **2.43 + 1.41 + 0.70 + 0.75 = 5.29 GB**, against a workload budget of **4.85 GB**.
+### Inside the cluster: measured capacity
 
-**Everything cannot run at once.** That is not a failure of planning, it is the result of planning. So we adopt profiles:
+Taken 2026-09-07 with the cluster running and only the two `web` nginx pods deployed.
+
+| Node | Allocated | Kernel sees | Used | **Available** |
+| --- | --- | --- | --- | --- |
+| zp-cp-1 | 2048 MB | 1967 MB | 799 MB | **1168 MB** |
+| zp-w-1 | 1536 MB | 1463 MB | 389 MB | **1074 MB** |
+| **Cluster workload capacity** | | | | **2242 MB, 2.19 GB** |
+
+Two notes on reading that table.
+
+**Allocated is not what the kernel sees.** Firmware and the kernel itself reserve
+memory before userspace exists, which is why 2048 MB of allocation presents as
+1967 MB. Roughly 4 percent evaporates and it is not recoverable.
+
+**Available, not free.** `free -m` reports both. Free is memory sitting completely
+idle. Available includes memory currently holding disk cache, which the kernel
+returns instantly on demand. On a healthy Linux system free is always small, because
+unused RAM is wasted RAM. Budgeting against free rather than available understates
+capacity by roughly a gigabyte on this cluster.
+
+### The constraint that is not addition: bin packing
+
+2.19 GB is not a pool. It is 1168 MB on one node and 1074 MB on another, and no pod
+can span the two. The scheduler places a pod on **a node**, not in a cluster.
+
+So the largest single workload this cluster can accept is about **1.0 GB**, and in
+practice less, because heavy workloads should not be placed on the control plane
+node. The original core profile put PostgreSQL at 512 MB and MinIO at 512 MB, which
+together consume an entire node and leave nothing for the application that needs them.
+
+This is why capacity planning is not arithmetic, and it is a common production
+surprise: a cluster with 10 GB free spread across ten nodes cannot schedule one 2 GB
+pod. Cluster autoscaling exists in large part to solve this.
+
+### Revised profiles, fitted to 2.19 GB
+
+Component figures are **estimated** targets, to be enforced as Kubernetes `requests`
+and corrected with `kubectl top` once each component actually runs.
+
+**core**, the daily driver:
+
+| Component | RAM | Note |
+| --- | --- | --- |
+| ingress-nginx | 150 MB | |
+| MetalLB, controller plus speaker DaemonSet | 60 MB | Required because `--disable=servicelb`. Missing from the original budget entirely |
+| ShiftPilot web, 2 replicas | 200 MB | Two replicas retained: rolling updates, PodDisruptionBudgets and pod rescheduling cannot be demonstrated on one |
+| ShiftPilot api, 2 replicas | 300 MB | Reduced from 500 MB |
+| PostgreSQL, single instance | 384 MB | Reduced from 512 MB |
+| **core subtotal** | **~1.07 GB** | |
+
+**tls**, added when certificates are introduced:
+
+| Component | RAM |
+| --- | --- |
+| cert-manager | 100 MB |
+
+**observability**, retuned for this cluster:
+
+| Component | RAM | Change from original |
+| --- | --- | --- |
+| Prometheus, 3 day retention, reduced scrape set | 350 MB | Was 800 MB at 15 days |
+| Grafana | 128 MB | Was 200 MB |
+| Loki, single binary, filesystem, 3 day | 200 MB | Was 350 MB |
+| Alertmanager | 60 MB | Unchanged |
+| **observability subtotal** | **~740 MB** | Was 1.41 GB |
+
+**gitops**:
+
+| Component | RAM | Change |
+| --- | --- | --- |
+| Argo CD with dex, notifications and applicationset disabled | 350 MB | Was 700 MB for the full stack |
+
+**Deferred until the memory constraint changes.** These are not cancelled. They are
+out of budget, and each is named so the omission is visible rather than forgotten.
+
+| Component | RAM | Why it can wait |
+| --- | --- | --- |
+| Redis | 128 MB | Nothing in the next four phases depends on a cache |
+| NATS JetStream | 128 MB | No workload currently produces or consumes messages |
+| ShiftPilot worker | 200 MB | Exists to consume the queue above |
+| MinIO | 512 MB | Object storage is only needed once Loki or backups move off the filesystem |
+| Vault | 200 MB | Kubernetes Secrets plus SOPS covers the secrets modules at this scale |
+| Trivy Operator | 250 MB | Image scanning can run in CI instead of in-cluster |
+| Kyverno | 300 MB | Admission policy can be demonstrated on a temporarily trimmed cluster |
+
+### What fits, stated plainly
+
+Against measured capacity of **2242 MB**:
 
 | Profile combination | Total | Verdict |
 | --- | --- | --- |
-| core only | 2.43 GB | comfortable, this is the daily driver |
-| core + observability | 3.84 GB | fits with 1.0 GB headroom, the normal working state |
-| core + observability + gitops | 4.54 GB | fits, tight. Fine for GitOps modules |
-| core + gitops + security | 3.88 GB | fits. Fine for DevSecOps modules |
-| core + observability + gitops + security | 5.29 GB | **does not fit.** Requires either raising a VM's RAM into the 2 GB slack, or shutting something down |
+| core | 1.07 GB | Fits, ~1.12 GB headroom. The daily driver |
+| core + tls | 1.17 GB | Fits comfortably |
+| core + tls + gitops | 1.52 GB | Fits, ~0.68 GB headroom |
+| core + tls + observability | 1.91 GB | Fits, ~0.31 GB headroom. Tight, and requires workloads on the control plane node |
+| core + tls + observability + gitops | 2.26 GB | **Does not fit.** 20 MB over, which in practice means well over |
+| anything + the full security profile | | **Does not fit** |
 
-This is exactly the capacity-planning conversation a real platform engineer has about a real cluster, only with smaller numbers. In AWS the same conversation happens with the same reasoning and the answer is "add a node for 60 USD a month". Here the answer is "decide what matters today". The second answer teaches more.
+The security profile at 750 MB cannot coexist with observability on this hardware.
+DevSecOps modules run with observability stopped, or after a memory upgrade.
 
-Rules that follow from this:
+**Everything cannot run at once, and now the numbers say so honestly.** In AWS this
+same conversation ends with "add a node for 60 USD a month". Here it ends with
+"decide what matters today", which is the more instructive answer and the reason the
+constraint is being kept rather than bought away immediately.
 
-1. Every component gets explicit `requests` and `limits`. Not optional. Without requests the scheduler cannot protect us, and we will spend evenings debugging OOMKills that were really capacity errors.
-2. Profiles are enabled and disabled by a documented command, not by hand-deleting namespaces.
-3. Before anything new is deployed, this table gets updated first. If it does not fit, something must be justified out.
-4. The kubeadm learning cluster (see the Kubernetes strategy) never runs at the same time as `zp-dev`.
+### What changed and why
+
+The original figures assumed three nodes. Two were built. Nobody re-derived the
+budget after the shape of the system changed, so the workload figure stayed at
+4.85 GB for six days while the true figure was 2.19 GB.
+
+The defect was found by running one text search and two `free -m` commands. The check
+cost about a minute. It had not been done because nothing prompted it.
+
+The rule that follows: **when the shape of a system changes, every estimate made
+about its previous shape is invalid until re-derived.** Not "probably still roughly
+right". Invalid.
+
+Rules that follow from this section:
+
+1. Every component gets explicit `requests` and `limits`. Without requests the
+   scheduler cannot protect the cluster, and evenings get spent debugging OOMKills
+   that were really capacity errors. See ADR-0009.
+2. Every figure in this section is labelled measured or estimated, and measured
+   figures carry a date. An unlabelled number is a defect.
+3. An estimated figure is replaced with a measured one the first time the component
+   actually runs, using `kubectl top pod`.
+4. Profiles are enabled and disabled by a documented command, not by hand-deleting
+   namespaces.
+5. Before anything new is deployed, this table is updated first. If it does not fit,
+   something is justified out and moved to the deferred table, not quietly dropped.
+6. Placement is checked as well as total. A profile that fits in aggregate but not on
+   any single node does not fit.
+7. `lab-mode.ps1` runs before the lab starts. The host does not have room for both.
 
 ---
 
@@ -297,7 +396,7 @@ Rules that follow from this:
 
 | Concern | AWS production | Homelab | Is the homelab version real? |
 | --- | --- | --- | --- |
-| Compute | EC2 across 3 AZs | 3 VMs on one laptop | **Simulated.** Same Kubernetes behaviour, no physical redundancy |
+| Compute | EC2 across 3 AZs | 2 VMs on one laptop | **Simulated.** Same Kubernetes behaviour, no physical redundancy |
 | Control plane | EKS, managed, 3 AZ, AWS's problem | K3s server on one VM | **Simulated.** Losing zp-cp-1 loses the cluster |
 | Load balancing | ALB, multi-AZ, its own scaling | ingress-nginx on a node | **Partially real.** L7 routing is genuine. Cross-AZ distribution is not |
 | Database HA | RDS Multi-AZ, synchronous standby, automatic failover | Postgres StatefulSet, one replica | **Simulated.** We can practise failover with an operator, but both copies are on one disk |
@@ -305,7 +404,7 @@ Rules that follow from this:
 | Secrets | Secrets Manager + IRSA | Vault + Kubernetes auth | **Real mechanism, simulated scale.** The auth flow genuinely teaches IRSA thinking |
 | Autoscaling pods | HPA on EKS | HPA on K3s | **Real.** Identical controller, identical behaviour |
 | Autoscaling nodes | Cluster Autoscaler adds EC2 | Nothing. The laptop is the laptop | **Not possible.** Concept taught, never demonstrated |
-| Failure domains | 3 AZs, separate buildings and power | 3 VMs, one motherboard | **Not possible** |
+| Failure domains | 3 AZs, separate buildings and power | 2 VMs, one motherboard | **Not possible** |
 | Network isolation | Route tables with no internet path | nftables and NetworkPolicy | **Weaker.** Fails open on misconfiguration instead of failing closed |
 | Backups off-site | S3 cross-region, object lock | External drive or a free-tier S3 bucket | **Partially real,** and we will actually do it |
 | DNS failover | Route 53 health checks | Nothing | **Not possible** |
