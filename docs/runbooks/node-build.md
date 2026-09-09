@@ -159,6 +159,43 @@ ip route
 
 Exactly one `default via` line, and it must be on `enp0s3`.
 
+### Name resolution between nodes
+
+There is no DNS server on the lab network. CoreDNS answers for Kubernetes objects only and knows
+nothing about the nodes as machines, so without this step a node can reach its peer by address
+and not by name.
+
+```bash
+grep -q '# zp-lab hosts' /etc/hosts || sudo tee -a /etc/hosts >/dev/null <<'EOF'
+
+# zp-lab hosts
+192.168.56.11 zp-cp-1
+192.168.56.12 zp-w-1
+EOF
+
+getent hosts zp-cp-1 zp-w-1
+```
+
+The `grep -q ... ||` guard makes this safe to run repeatedly. Without it, re-running the step
+appends a second copy, and duplicated `/etc/hosts` entries are a genuinely unpleasant thing to
+debug later. The `# zp-lab hosts` marker is what the guard matches on, and it also tells a future
+reader those lines were added deliberately rather than by an installer.
+
+`/etc/hosts` is **first match wins**, so the installer's existing `127.0.1.1 <hostname>` line
+still answers for the node's own name. That is intended: what this step fixes is each node's
+ability to resolve the *other* node. Note that this precedence is the opposite of netplan's
+last-wins merge in the step above, and the same as `sshd_config` in step 8. The rule is per-tool
+convention with no unifying logic, and assuming the wrong one is a common cause of "I changed the
+config and nothing happened".
+
+`getent hosts` is the verification rather than `ping`, both because it queries the system's real
+resolution path in the order any program would, and because `ping` is not present on a minimized
+install.
+
+At two or three nodes a static file is the right answer: no moving parts, cannot be down. At
+thirty it becomes a maintenance burden and wants real DNS. On AWS the question does not arise,
+because VPC DNS resolves EC2 private names automatically.
+
 ## 5. Reclaim the disk
 
 Ubuntu's installer allocates only part of the volume group to the root volume.
