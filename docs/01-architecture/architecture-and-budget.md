@@ -270,17 +270,27 @@ Keep at least 15 percent of C: free so Windows stays healthy.
 
 ### Inside the cluster: measured capacity
 
-Taken 2026-09-10, with MetalLB and Traefik installed alongside the two `web` nginx
-pods. The 2026-09-07 figures are kept for comparison.
+Taken 2026-09-11, with MetalLB, Traefik and cert-manager installed alongside the two
+`web` nginx pods. zp-w-1 was grown from 1536 MB to 2048 MB on 2026-09-11.
 
 | Node | Allocated | Kernel sees | Used | **Available** |
 | --- | --- | --- | --- | --- |
-| zp-cp-1 | 2048 MB | 1967 MB | 941 MB | **1026 MB** |
-| zp-w-1 | 1536 MB | 1463 MB | 477 MB | **986 MB** |
-| **Cluster workload capacity** | | | | **2012 MB, 1.96 GB** |
+| zp-cp-1 | 2048 MB | 1967 MB | 1147 MB | **820 MB** |
+| zp-w-1 | 2048 MB | 1967 MB | 492 MB | **1475 MB** |
+| **Cluster workload capacity** | | | | **2295 MB, 2.24 GB** |
 
-Previously, 2026-09-07, before MetalLB and Traefik: 1168 MB and 1074 MB, for a total
-of 2242 MB.
+History, same measurement each time:
+
+| Date | zp-cp-1 | zp-w-1 | Total | What changed |
+| --- | --- | --- | --- | --- |
+| 2026-09-07 | 1168 MB | 1074 MB | 2242 MB | K3s plus two nginx pods |
+| 2026-09-10 | 1026 MB | 986 MB | 2012 MB | MetalLB and Traefik added |
+| 2026-09-11, after boot | 1101 MB | 1503 MB | 2604 MB | zp-w-1 grown by 512 MB. Cold caches, optimistic |
+| 2026-09-11, settled | 820 MB | 1475 MB | 2295 MB | cert-manager added, caches warm |
+
+**zp-cp-1 is now the tighter node**, despite having the same allocation as the worker.
+It carries etcd, the API server, CoreDNS and metrics-server before any workload lands
+on it. Worth watching when Prometheus arrives.
 
 **The 230 MB difference is larger than the pods that caused it.** `kubectl top pod`
 reports 54 MB for MetalLB's three pods and 18 MB for Traefik, 72 MB in total. The
@@ -327,6 +337,14 @@ pod** of runtime bookkeeping, network namespaces and image page cache.
 **Every profile total below therefore adds 40 MB per pod.** Ignoring it is what makes
 a plan fit on paper and not on the cluster.
 
+**The factor is a lower bound and deliberately not revised yet.** Installing
+cert-manager on 2026-09-11 added three pods reporting 47 MB while capacity fell
+309 MB, which would imply 87 MB per pod. That reading is not trusted: the figure it
+was compared against was taken minutes after a reboot with cold page caches and was
+recorded as optimistic at the time, so cert-manager's true cost and normal cache
+warming cannot be separated. Two noisy measurements do not justify changing a model.
+Revisit when the observability stack provides a larger sample.
+
 ### Revised profiles, fitted to 1.96 GB
 
 Figures marked measured come from `kubectl top pod` on this cluster. The rest are
@@ -346,11 +364,13 @@ measurement the first time the component runs.
 | Per-pod overhead, 9 x 40 MB | | 360 MB | |
 | **core subtotal** | | **~1.36 GB** | |
 
-**tls**, added when certificates are introduced:
+**tls**, installed 2026-09-11:
 
-| Component | RAM |
-| --- | --- |
-| cert-manager | 100 MB |
+| Component | Pods | RAM | Note |
+| --- | --- | --- | --- |
+| cert-manager, controller plus cainjector plus webhook | 3 | 47 MB | **Measured** 2026-09-11: 21, 16 and 10 MB. Estimated at 100 MB, so the estimate was generous. Ships with no resource requests, like MetalLB. See ADR-0011 |
+| Per-pod overhead, 3 x 40 MB | | 120 MB | |
+| **tls subtotal** | 3 | **167 MB** | |
 
 **observability**, retuned for this cluster:
 
@@ -383,28 +403,36 @@ out of budget, and each is named so the omission is visible rather than forgotte
 
 ### What fits, stated plainly
 
-Against **2012 MB** measured on 2026-09-10, and including the 40 MB per pod overhead:
+Against **2295 MB** measured on 2026-09-11, and including the 40 MB per pod overhead:
 
 | Profile combination | Components | Pods | Overhead | Total | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| core | 1002 MB | 9 | 360 MB | 1.36 GB | Fits, ~0.65 GB headroom. The daily driver |
-| core + tls | 1102 MB | 10 | 400 MB | 1.47 GB | Fits |
-| core + tls + gitops | 1452 MB | 13 | 520 MB | 1.97 GB | **Does not fit.** Right at the ceiling, which in practice means over |
-| core + tls + observability | 1842 MB | 14 | 560 MB | 2.35 GB | **Does not fit** |
+| core | 1002 MB | 9 | 360 MB | 1.33 GB | Fits, ~0.91 GB headroom. The daily driver |
+| core + tls | 1049 MB | 12 | 480 MB | 1.49 GB | Fits, ~0.78 GB headroom. **This is the current running state** |
+| core + tls + gitops | 1399 MB | 15 | 600 MB | 1.95 GB | Fits, ~0.33 GB headroom. Tight but workable |
+| core + tls + observability | 1789 MB | 16 | 640 MB | 2.37 GB | **Does not fit** |
+| core + tls + observability + gitops | 2139 MB | 19 | 760 MB | 2.83 GB | **Does not fit** |
 | anything + the full security profile | | | | | **Does not fit** |
 
-That is a harder verdict than the 2026-09-07 version of this table gave, and the
-reason is the per-pod overhead factor, which was not known then. The arithmetic was
-optimistic because it counted only what pods report about themselves.
+Growing zp-w-1 by 512 MB on 2026-09-11 moved GitOps from "does not fit" to "fits,
+tight". Observability still does not, and adding it is the next capacity decision.
 
-**Practical consequence.** The observability and GitOps phases cannot run alongside a
-full core profile on the current allocation. Three ways out, in order of preference:
+**Ways out, in order of preference:**
 
-1. **Grow the VMs.** With the lab running there is roughly 2.4 GB of host memory
-   spare, measured 2026-09-10. Moving 1 GB into zp-w-1 costs nothing and is reversible.
+1. **Grow the VMs again.** Measured 2026-09-11 with the lab running, the host still
+   had 3.22 GB spare against a stated safety rule of 1.5 GB. There is room for roughly
+   another 512 MB to 1 GB. Note that the desktop application used to run these sessions
+   accounts for about 3.6 GB of host memory on its own, so measurements taken during a
+   session are pessimistic.
 2. **Run profiles one at a time**, which is what the profile mechanism is for and
    which teaches the constraint honestly.
 3. **Buy RAM**, which removes the constraint and with it the exercise.
+
+**The host safety rule**, stated so it is not re-derived every time: leave at least
+1.5 GB available on the host with the virtual machines running. Below that Windows
+starts paging, every guest feels broken, and the fault gets misdiagnosed one layer too
+high. Do not size right up against the rule either, because the inputs it is derived
+from vary by gigabytes.
 
 The security profile at 750 MB cannot coexist with observability on this hardware.
 DevSecOps modules run with observability stopped, or after a memory upgrade.

@@ -3,8 +3,14 @@ kind: Ingress
 metadata:
   name: web
   namespace: default
+  annotations:
+    cert-manager.io/cluster-issuer: zp-lab-ca
 spec:
   ingressClassName: traefik
+  tls:
+    - hosts:
+        - shiftpilot.lab
+      secretName: web-tls
   rules:
     - host: shiftpilot.lab
       http:

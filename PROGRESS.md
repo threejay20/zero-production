@@ -3,7 +3,7 @@
 Legend: `[ ]` not started, `[~]` in progress, `[x]` complete and demonstrated.
 A box is only ticked when I have **demonstrated** the skill, not when I have read about it.
 
-Last updated: 2026-09-10, end of Sprint 2.
+Last updated: 2026-09-11, end of Sprint 3.
 
 ## STARTUP
 ```
@@ -11,14 +11,14 @@ Last updated: 2026-09-10, end of Sprint 2.
 [x] Technical requirements
 [x] Non-functional requirements
 [~] Architecture                     homelab measured and corrected, AWS reference still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0010 written
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0011 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0010 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0011 written, 0002 to 0004 outstanding
                                      0010 supersedes the ingress decision in 0006
 ```
 
@@ -31,7 +31,7 @@ Last updated: 2026-09-10, end of Sprint 2.
 [ ] Docker                           containerd runs under K3s, never driven directly
 [~] Storage                          LVM done, no PersistentVolumes yet
 [~] DNS                              CoreDNS in cluster, /etc/hosts between nodes, no DNS server for clients
-[ ] TLS
+[x] TLS                              private CA, cert-manager, valid chain in the browser, HTTP redirected
 [x] Firewall                         ufw on both nodes, cluster ports, forward policy verified
 [x] SSH                              keys, agent, hardening, publickey-only proven
 [ ] Backups
@@ -52,7 +52,7 @@ Last updated: 2026-09-10, end of Sprint 2.
 [ ] Jobs                      [x] Services               [~] DNS
 [~] CNI                       [x] Ingress                [x] NetworkPolicies
 [ ] Storage                   [ ] PersistentVolumes      [ ] PersistentVolumeClaims
-[ ] CSI                       [ ] ConfigMaps             [ ] Secrets
+[ ] CSI                       [ ] ConfigMaps             [~] Secrets
 [ ] RBAC                      [ ] ServiceAccounts        [ ] Pod security
 [x] Helm                      [ ] GitOps                 [ ] Argo CD
 [ ] Monitoring                [ ] Logging                [ ] Tracing
@@ -69,8 +69,8 @@ Last updated: 2026-09-10, end of Sprint 2.
 
 ## SECURITY
 ```
-[ ] IAM                       [ ] RBAC                   [ ] Secrets
-[ ] TLS                       [~] Network security       [ ] SAST
+[ ] IAM                       [ ] RBAC                   [~] Secrets
+[x] TLS                       [~] Network security       [ ] SAST
 [ ] DAST                      [ ] Dependency scanning    [ ] Container scanning
 [ ] IaC scanning              [ ] Kubernetes security
 ```
@@ -114,6 +114,7 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | Ingress | Traefik installed from a pinned Helm chart, taking 192.168.56.21 from MetalLB. An Ingress for host `shiftpilot.lab` proven by contrast: the same address and port returns 404 with no `Host` header and the nginx page with one |
 | Helm | Chart pinned to 41.5.0, values kept in `kubernetes/traefik/values.yaml`, rendered with `helm template` and read before applying. Reading it caught that the real keys are `service.spec.type` and `accessLog`, not `service.type` and `logs.access` |
 | Networking | Two adapters per node with all cluster traffic on the host-only network, node name resolution via `/etc/hosts`, and MetalLB layer 2 proven by matching `arp -a` against the announcing node's MAC address |
+| TLS | A private certificate authority built from a self-signed bootstrap issuer, a root CA certificate and a CA issuer, with leaf certificates requested by annotation through cert-manager's ingress-shim. Proven by contrast: `SEC_E_UNTRUSTED_ROOT` before trusting the root, `200` after, and the certificate read out of the Secret with `certutil` rather than taken on trust from the server |
 
 ## Corrections made
 
@@ -125,23 +126,29 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-10 | ingress-nginx was retired by the Kubernetes project in March 2026, six months before it was due to be installed here. Its successor InGate is also end of life. ADR-0006's rationale for it was obsolete and ADR-0010 supersedes that part. Found by checking the current release version before writing an install command |
 | 2026-09-10 | The 2026-09-07 profile arithmetic counted only what pods report about themselves. Installing four pods that reported 72 MB cost the nodes 230 MB, so a per-pod overhead factor of roughly 40 MB is now applied to every profile total. Several combinations that previously "fit" no longer do |
 | 2026-09-10 | Host memory available was recorded as a single figure. It is a range from ~2.9 GB with a full working set to 7.25 GB with applications closed, and the single figure was misleading rather than merely imprecise |
+| 2026-09-11 | `lab-mode.ps1` was reported as freeing 0 GB on 2026-09-09. That run had nothing to close, so it measured nothing. A later run under conditions that exercised it released 1.31 GB |
+| 2026-09-11 | The 40 MB per pod overhead factor was **not** revised upward despite a reading implying 87 MB, because the baseline it was compared against was taken with cold caches and known to be optimistic. Recorded as a deliberate decision not to fit a model to two noisy points |
 
 ## Current position
 
-**Sprint 2 complete. Phase 2, cluster foundations.**
+**Sprint 3 complete. Phase 2, cluster foundations.**
 
 Running: a two-node K3s v1.36.4+k3s1 cluster on zp-cp-1 (192.168.56.11) and
-zp-w-1 (192.168.56.12), with embedded etcd and servicelb disabled. MetalLB v0.16.1
-hands out 192.168.56.20 to .30 in layer 2 mode. Traefik v3.7.13 holds 192.168.56.21
-and serves `http://shiftpilot.lab` to a two-replica nginx Deployment.
+zp-w-1 (192.168.56.12), both allocated 2048 MB, with embedded etcd and servicelb
+disabled. MetalLB v0.16.1 hands out 192.168.56.20 to .30 in layer 2 mode. Traefik
+v3.7.13 holds 192.168.56.21. cert-manager v1.21.1 runs a private certificate
+authority. `https://shiftpilot.lab` serves a two-replica nginx Deployment over a
+chain that validates cleanly, and plain HTTP is redirected.
 
 Two runbooks written and verified section by section against the live nodes, though
 neither has been executed start to finish on a blank machine. Two chaos faults
 committed, both run end to end and both proven idempotent.
 
-**Next:** cert-manager and TLS, so the front door stops saying "Not secure". Then
-Gateway API on the same Traefik, which makes the Ingress-to-Gateway migration itself
-the lesson.
+**Next:** a LimitRange, since two of two third-party installs shipped with no resource
+requests and ADR-0009 currently governs only manifests written here. Then either Argo
+CD, which now fits, or Gateway API on the same Traefik, which makes the
+Ingress-to-Gateway migration itself the lesson. Observability does not fit without
+more memory.
 
 **Known gaps, carried forward:**
 
@@ -154,10 +161,20 @@ the lesson.
    `zp-cp-1\Snapshots\*.sav` and `zp-w-1\Snapshots\*.sav`.
 4. One Traefik replica is a single point of failure for every service behind it.
    ADR-0010.
-5. MetalLB's pods carry no resource requests, which violates ADR-0009. Policy in a
-   document is not policy in the cluster; this is the case for a LimitRange.
-6. Every client that wants to reach `shiftpilot.lab` needs a manual hosts file entry.
-   There is no DNS server for the lab.
+5. **MetalLB and cert-manager both carry no resource requests**, two of two
+   third-party installs, which violates ADR-0009. Policy in a document is not policy
+   in the cluster. A LimitRange is the fix and it is now the highest-priority gap.
+6. Every client that wants to reach `shiftpilot.lab` needs a manual hosts file entry
+   **and a manual root certificate installation**. There is no DNS server for the lab
+   and no way to distribute trust. ADR-0011.
+10. The private certificate authority publishes no revocation information, so a leaked
+    certificate cannot be cancelled in any way a client will notice. Windows Schannel
+    refuses without `--ssl-no-revoke`. Acquiring a real domain and moving to Let's
+    Encrypt DNS-01 would remove this, gap 6, and the root key risk at once. ADR-0011.
+11. The root certificate authority's private key sits in a Kubernetes Secret, which is
+    base64-encoded and not encrypted. It can sign for any name, including real ones,
+    on any machine that trusts it.
+12. The root certificate is valid for five years with no rotation plan.
 7. The two nodes are running different kernels, 6.8.0-139 on zp-cp-1 and 6.8.0-138 on
    zp-w-1, because unattended-upgrades lands patches on different days and
    `Automatic-Reboot` is off. Configuration drift, harmless today.

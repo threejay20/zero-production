@@ -1,0 +1,44 @@
+﻿# The bootstrap issuer. Its only job is to sign the root CA below.
+# A certificate authority needs something to sign its first certificate,
+# and there is nothing above it, so it signs itself.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-bootstrap
+spec:
+  selfSigned: {}
+---
+# The root certificate authority for the lab.
+# Its private key lives in the zp-lab-root-ca Secret in the cert-manager
+# namespace. Anyone holding that key can issue a certificate for any name
+# that this machine trusts.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: zp-lab-root-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: Kavira Lab Root CA
+  subject:
+    organizations:
+      - Kavira Technologies
+  secretName: zp-lab-root-ca
+  duration: 43800h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned-bootstrap
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+# The issuer everything else uses. Signs with the root CA's key.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: zp-lab-ca
+spec:
+  ca:
+    secretName: zp-lab-root-ca
