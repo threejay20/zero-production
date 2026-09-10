@@ -3,7 +3,7 @@
 Legend: `[ ]` not started, `[~]` in progress, `[x]` complete and demonstrated.
 A box is only ticked when I have **demonstrated** the skill, not when I have read about it.
 
-Last updated: 2026-09-07, end of Sprint 1.
+Last updated: 2026-09-10, end of Sprint 2.
 
 ## STARTUP
 ```
@@ -11,14 +11,15 @@ Last updated: 2026-09-07, end of Sprint 1.
 [x] Technical requirements
 [x] Non-functional requirements
 [~] Architecture                     homelab measured and corrected, AWS reference still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0009 written
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0010 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0009 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0010 written, 0002 to 0004 outstanding
+                                     0010 supersedes the ingress decision in 0006
 ```
 
 ## HOMELAB
@@ -26,10 +27,10 @@ Last updated: 2026-09-07, end of Sprint 1.
 [x] Machine ground truth verified    A0-01 Part A complete
 [~] Linux                            install, netplan, LVM extend, swap removal, systemd, journalctl
 [x] Virtualization                   VMs, clones, snapshots, raw VT-x diagnosis and fix
-[~] Networking                       two adapters, static host-only, no name resolution between nodes
+[x] Networking                       two adapters, static host-only, node name resolution, MetalLB layer 2
 [ ] Docker                           containerd runs under K3s, never driven directly
 [~] Storage                          LVM done, no PersistentVolumes yet
-[~] DNS                              CoreDNS resolution demonstrated, no external DNS
+[~] DNS                              CoreDNS in cluster, /etc/hosts between nodes, no DNS server for clients
 [ ] TLS
 [x] Firewall                         ufw on both nodes, cluster ports, forward policy verified
 [x] SSH                              keys, agent, hardening, publickey-only proven
@@ -47,13 +48,13 @@ Last updated: 2026-09-07, end of Sprint 1.
 ```
 [~] Fundamentals              [~] Architecture           [~] Control plane
 [x] Worker nodes              [x] Pods                   [x] Deployments
-[x] ReplicaSets               [ ] StatefulSets           [ ] DaemonSets
+[x] ReplicaSets               [ ] StatefulSets           [x] DaemonSets
 [ ] Jobs                      [x] Services               [~] DNS
-[~] CNI                       [ ] Ingress                [x] NetworkPolicies
+[~] CNI                       [x] Ingress                [x] NetworkPolicies
 [ ] Storage                   [ ] PersistentVolumes      [ ] PersistentVolumeClaims
 [ ] CSI                       [ ] ConfigMaps             [ ] Secrets
 [ ] RBAC                      [ ] ServiceAccounts        [ ] Pod security
-[ ] Helm                      [ ] GitOps                 [ ] Argo CD
+[x] Helm                      [ ] GitOps                 [ ] Argo CD
 [ ] Monitoring                [ ] Logging                [ ] Tracing
 [ ] HPA                       [ ] Scaling                [~] HA concepts
 [~] Troubleshooting           [ ] Disaster recovery      [ ] Security
@@ -109,6 +110,10 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | Services | ClusterIP traced end to end: EndpointSlice contents including not-ready addresses, and the KUBE-SERVICES to KUBE-SVC to KUBE-SEP iptables chain with its sequential probability |
 | NetworkPolicies | Deny-all ingress applied to `app=web`, service confirmed unreachable while both pods stayed `1/1 Running`, policy removed and service restored. Repeatable as `scripts/chaos/fault-01-network-policy.sh` |
 | Machine ground truth | A0-01 Part A: edition, VT-x state, VBS state, RAM at working idle, core layout, disk, existing hypervisors, listening ports |
+| DaemonSets | MetalLB's speaker, one pod per node, running on `hostNetwork: true` and therefore holding the node addresses rather than pod addresses |
+| Ingress | Traefik installed from a pinned Helm chart, taking 192.168.56.21 from MetalLB. An Ingress for host `shiftpilot.lab` proven by contrast: the same address and port returns 404 with no `Host` header and the nginx page with one |
+| Helm | Chart pinned to 41.5.0, values kept in `kubernetes/traefik/values.yaml`, rendered with `helm template` and read before applying. Reading it caught that the real keys are `service.spec.type` and `accessLog`, not `service.type` and `logs.access` |
+| Networking | Two adapters per node with all cluster traffic on the host-only network, node name resolution via `/etc/hosts`, and MetalLB layer 2 proven by matching `arp -a` against the announcing node's MAC address |
 
 ## Corrections made
 
@@ -117,30 +122,48 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-04 | `docs/runbooks/node-build.md` was missing `Unattended-Upgrade::Remove-New-Unused-Dependencies`, found by verifying the document against the live nodes |
 | 2026-09-07 | `docs/runbooks/node-build.md` referenced ADR-0007 and ADR-0008 before either existed. Both now written |
 | 2026-09-07 | The resource budget assumed three nodes and 4.85 GB of workload capacity. The lab has two nodes and a measured 2.19 GB. The core profile was trimmed from 2.43 GB to 1.07 GB and MetalLB was added, having been omitted when servicelb was disabled |
+| 2026-09-10 | ingress-nginx was retired by the Kubernetes project in March 2026, six months before it was due to be installed here. Its successor InGate is also end of life. ADR-0006's rationale for it was obsolete and ADR-0010 supersedes that part. Found by checking the current release version before writing an install command |
+| 2026-09-10 | The 2026-09-07 profile arithmetic counted only what pods report about themselves. Installing four pods that reported 72 MB cost the nodes 230 MB, so a per-pod overhead factor of roughly 40 MB is now applied to every profile total. Several combinations that previously "fit" no longer do |
+| 2026-09-10 | Host memory available was recorded as a single figure. It is a range from ~2.9 GB with a full working set to 7.25 GB with applications closed, and the single figure was misleading rather than merely imprecise |
 
 ## Current position
 
-**Sprint 1 complete. Phase 2, cluster foundations.**
+**Sprint 2 complete. Phase 2, cluster foundations.**
 
 Running: a two-node K3s v1.36.4+k3s1 cluster on zp-cp-1 (192.168.56.11) and
-zp-w-1 (192.168.56.12), with embedded etcd, Traefik and servicelb disabled, and a
-two-replica nginx Deployment behind a ClusterIP Service.
+zp-w-1 (192.168.56.12), with embedded etcd and servicelb disabled. MetalLB v0.16.1
+hands out 192.168.56.20 to .30 in layer 2 mode. Traefik v3.7.13 holds 192.168.56.21
+and serves `http://shiftpilot.lab` to a two-replica nginx Deployment.
 
 Two runbooks written and verified section by section against the live nodes, though
 neither has been executed start to finish on a blank machine. Two chaos faults
 committed, both run end to end and both proven idempotent.
 
-**Next:** MetalLB and ingress-nginx, so that `type: LoadBalancer` stops sitting
-`<pending>` and traffic can reach the cluster from the host.
+**Next:** cert-manager and TLS, so the front door stops saying "Not secure". Then
+Gateway API on the same Traefik, which makes the Ingress-to-Gateway migration itself
+the lesson.
 
 **Known gaps, carried forward:**
 
-1. Nodes cannot resolve each other by name. ADR-0007 follow-up.
-2. ADR-0001 lives inside `docs/00-charter/roadmap-and-repo.md` rather than in
+1. ADR-0001 lives inside `docs/00-charter/roadmap-and-repo.md` rather than in
    `docs/decisions/`. ADR-0002 was promised in prose and never written.
-3. ADR-0003 and ADR-0004 outstanding, which blocks environment strategy, naming and
+2. ADR-0003 and ADR-0004 outstanding, which blocks environment strategy, naming and
    tagging.
-4. `lab-mode.ps1` has never been measured. The host has less free memory than the VMs
-   are allocated.
-5. The `base-hardened` snapshot was taken from a running VM and should be retaken from
-   a cleanly powered-off one before zp-w-2 is cloned.
+3. The `base-hardened` snapshot was taken from a running VM and should be retaken from
+   a cleanly powered-off one before zp-w-2 is cloned. Evidence:
+   `zp-cp-1\Snapshots\*.sav` and `zp-w-1\Snapshots\*.sav`.
+4. One Traefik replica is a single point of failure for every service behind it.
+   ADR-0010.
+5. MetalLB's pods carry no resource requests, which violates ADR-0009. Policy in a
+   document is not policy in the cluster; this is the case for a LimitRange.
+6. Every client that wants to reach `shiftpilot.lab` needs a manual hosts file entry.
+   There is no DNS server for the lab.
+7. The two nodes are running different kernels, 6.8.0-139 on zp-cp-1 and 6.8.0-138 on
+   zp-w-1, because unattended-upgrades lands patches on different days and
+   `Automatic-Reboot` is off. Configuration drift, harmless today.
+8. `lab-mode.ps1` must be dot-sourced from the repository directory before it can be
+   called, which is a thing that will be got wrong under pressure. It should be a
+   module or a wrapper.
+9. Unexplained: on 2026-09-10 zp-cp-1 reported 17 minutes of uptime roughly 90 seconds
+   after being started. The save-and-restore theory was disproven. Recorded rather
+   than resolved.

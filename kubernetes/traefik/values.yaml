@@ -1,0 +1,26 @@
+﻿# Traefik, installed deliberately rather than via K3s' bundled add-on.
+# See ADR-0010. Chart 41.5.0, Traefik v3.7.13.
+
+deployment:
+  replicas: 1
+
+service:
+  spec:
+    type: LoadBalancer
+  annotations:
+    metallb.io/loadBalancerIPs: 192.168.56.21
+
+# ADR-0009: memory request and limit mandatory, CPU request only.
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 192Mi
+
+log:
+  level: INFO
+
+accessLog:
+  enabled: true
+  format: json

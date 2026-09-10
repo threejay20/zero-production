@@ -219,20 +219,36 @@ system is a hypothesis, and this section previously treated hypotheses as facts.
 
 ### Host allocation
 
-| Consumer | RAM | Source |
+**Host memory available is a range, not a number.** It depends entirely on what is
+open, and it varies by more than 4 GB. A single figure here was the original mistake.
+
+| Condition | Available | Source |
 | --- | --- | --- |
 | Total physical | 16 GB | **Measured**, A0-01 |
-| Windows plus normal working applications | ~13.1 GB | **Measured** 2026-08-28: 2.89 GB available of 16 GB at working idle |
-| **Available for the lab at working idle** | **~2.9 GB** | **Measured** 2026-08-28 |
+| Full working set, browser and editor open | ~2.9 GB | **Measured** 2026-08-28 |
+| Before `lab-mode.ps1`, typical | 4.59 GB | **Measured** 2026-09-10 |
+| After `lab-mode.ps1`, VMs not yet started | 5.9 GB | **Measured** 2026-09-10 |
+| Applications already closed, VMs not started | 7.25 GB | **Measured** 2026-09-09 |
+| **`lab-mode.ps1` releases** | **1.31 GB** | **Measured** 2026-09-10 |
 | VM allocation as built | 3.5 GB | zp-cp-1 2048 MB, zp-w-1 1536 MB |
-| Available after closing working applications | not yet measured | **TODO**, run `lab-mode.ps1` and record |
 
-**The first finding falls straight out of that table.** The lab allocates more memory
-than the host has spare at a normal working idle. The lab and a full desktop working
-set do not both fit. That is what `lab-mode.ps1` exists for, and running it is not
-optional housekeeping, it is a prerequisite for the lab behaving correctly. A host
-that starts paging makes every guest look broken, and the failure will be
-misdiagnosed as a Kubernetes problem.
+**Two findings fall straight out of that table.**
+
+The lab allocates 3.5 GB, and a full desktop working set leaves ~2.9 GB. **The lab and
+a full working set do not both fit.** That is what `lab-mode.ps1` exists for, and
+running it is not optional housekeeping, it is a prerequisite. A host that starts
+paging makes every guest look broken, and the failure gets misdiagnosed as a
+Kubernetes problem.
+
+`lab-mode.ps1` releases 1.31 GB, and only when its target applications are actually
+running. A run on 2026-09-09 freed nothing at all because they were already closed.
+**A measurement taken under conditions that do not exercise the thing being measured
+is not a measurement**, and recording 0 GB from that run would have replaced one wrong
+number with another.
+
+With the lab running there is roughly 2.4 GB of host memory still spare, which means
+growing the VMs is possible. That is deliberately deferred: it would invalidate the
+cluster measurements below, and one variable changes at a time.
 
 CPU has not been a constraint at any point. The i7-1260P has 4 performance cores plus
 8 efficiency cores, 16 threads total. RAM is the binding constraint and CPU is not
@@ -254,15 +270,28 @@ Keep at least 15 percent of C: free so Windows stays healthy.
 
 ### Inside the cluster: measured capacity
 
-Taken 2026-09-07 with the cluster running and only the two `web` nginx pods deployed.
+Taken 2026-09-10, with MetalLB and Traefik installed alongside the two `web` nginx
+pods. The 2026-09-07 figures are kept for comparison.
 
 | Node | Allocated | Kernel sees | Used | **Available** |
 | --- | --- | --- | --- | --- |
-| zp-cp-1 | 2048 MB | 1967 MB | 799 MB | **1168 MB** |
-| zp-w-1 | 1536 MB | 1463 MB | 389 MB | **1074 MB** |
-| **Cluster workload capacity** | | | | **2242 MB, 2.19 GB** |
+| zp-cp-1 | 2048 MB | 1967 MB | 941 MB | **1026 MB** |
+| zp-w-1 | 1536 MB | 1463 MB | 477 MB | **986 MB** |
+| **Cluster workload capacity** | | | | **2012 MB, 1.96 GB** |
 
-Two notes on reading that table.
+Previously, 2026-09-07, before MetalLB and Traefik: 1168 MB and 1074 MB, for a total
+of 2242 MB.
+
+**The 230 MB difference is larger than the pods that caused it.** `kubectl top pod`
+reports 54 MB for MetalLB's three pods and 18 MB for Traefik, 72 MB in total. The
+nodes lost 230 MB, roughly three times that.
+
+The gap is per-pod overhead the pod metric does not include: container runtime
+bookkeeping, network namespaces, and page cache holding the container images. **Budget
+from node-level measurements, never from the sum of pod usage**, or capacity runs out
+well before the spreadsheet says it should.
+
+Two more notes on reading that table.
 
 **Allocated is not what the kernel sees.** Firmware and the kernel itself reserve
 memory before userspace exists, which is why 2048 MB of allocation presents as
@@ -276,33 +305,46 @@ capacity by roughly a gigabyte on this cluster.
 
 ### The constraint that is not addition: bin packing
 
-2.19 GB is not a pool. It is 1168 MB on one node and 1074 MB on another, and no pod
+1.96 GB is not a pool. It is 1026 MB on one node and 986 MB on another, and no pod
 can span the two. The scheduler places a pod on **a node**, not in a cluster.
 
-So the largest single workload this cluster can accept is about **1.0 GB**, and in
-practice less, because heavy workloads should not be placed on the control plane
-node. The original core profile put PostgreSQL at 512 MB and MinIO at 512 MB, which
-together consume an entire node and leave nothing for the application that needs them.
+So the largest single workload this cluster can accept is a little under **1.0 GB**,
+and in practice less, because heavy workloads should not be placed on the control
+plane node. The original core profile put PostgreSQL at 512 MB and MinIO at 512 MB,
+which together consume an entire node and leave nothing for the application that
+needs them.
 
 This is why capacity planning is not arithmetic, and it is a common production
 surprise: a cluster with 10 GB free spread across ten nodes cannot schedule one 2 GB
 pod. Cluster autoscaling exists in large part to solve this.
 
-### Revised profiles, fitted to 2.19 GB
+### The per-pod overhead factor
 
-Component figures are **estimated** targets, to be enforced as Kubernetes `requests`
-and corrected with `kubectl top` once each component actually runs.
+Derived 2026-09-10 from installing MetalLB and Traefik: four new pods reported 72 MB
+between them, and node capacity fell by 230 MB. The difference is **roughly 40 MB per
+pod** of runtime bookkeeping, network namespaces and image page cache.
+
+**Every profile total below therefore adds 40 MB per pod.** Ignoring it is what makes
+a plan fit on paper and not on the cluster.
+
+### Revised profiles, fitted to 1.96 GB
+
+Figures marked measured come from `kubectl top pod` on this cluster. The rest are
+estimated targets, to be enforced as Kubernetes `requests` and corrected with a
+measurement the first time the component runs.
 
 **core**, the daily driver:
 
-| Component | RAM | Note |
-| --- | --- | --- |
-| ingress-nginx | 150 MB | |
-| MetalLB, controller plus speaker DaemonSet | 60 MB | Required because `--disable=servicelb`. Missing from the original budget entirely |
-| ShiftPilot web, 2 replicas | 200 MB | Two replicas retained: rolling updates, PodDisruptionBudgets and pod rescheduling cannot be demonstrated on one |
-| ShiftPilot api, 2 replicas | 300 MB | Reduced from 500 MB |
-| PostgreSQL, single instance | 384 MB | Reduced from 512 MB |
-| **core subtotal** | **~1.07 GB** | |
+| Component | Pods | RAM | Note |
+| --- | --- | --- | --- |
+| Traefik | 1 | 64 MB reserved | **Measured 18 MB idle** 2026-09-10. Budgeted at its request, since idle is not load. Replaces ingress-nginx, which was estimated at 150 MB and is retired. See ADR-0010 |
+| MetalLB, controller plus speaker DaemonSet | 3 | 54 MB | **Measured** 2026-09-10: 16 MB controller, 19 MB per speaker. Estimated at 60 MB, so the estimate was good |
+| ShiftPilot web, 2 replicas | 2 | 200 MB | Two replicas retained: rolling updates, PodDisruptionBudgets and pod rescheduling cannot be demonstrated on one |
+| ShiftPilot api, 2 replicas | 2 | 300 MB | Reduced from 500 MB |
+| PostgreSQL, single instance | 1 | 384 MB | Reduced from 512 MB |
+| Component subtotal | 9 | 1002 MB | |
+| Per-pod overhead, 9 x 40 MB | | 360 MB | |
+| **core subtotal** | | **~1.36 GB** | |
 
 **tls**, added when certificates are introduced:
 
@@ -341,16 +383,28 @@ out of budget, and each is named so the omission is visible rather than forgotte
 
 ### What fits, stated plainly
 
-Against measured capacity of **2242 MB**:
+Against **2012 MB** measured on 2026-09-10, and including the 40 MB per pod overhead:
 
-| Profile combination | Total | Verdict |
-| --- | --- | --- |
-| core | 1.07 GB | Fits, ~1.12 GB headroom. The daily driver |
-| core + tls | 1.17 GB | Fits comfortably |
-| core + tls + gitops | 1.52 GB | Fits, ~0.68 GB headroom |
-| core + tls + observability | 1.91 GB | Fits, ~0.31 GB headroom. Tight, and requires workloads on the control plane node |
-| core + tls + observability + gitops | 2.26 GB | **Does not fit.** 20 MB over, which in practice means well over |
-| anything + the full security profile | | **Does not fit** |
+| Profile combination | Components | Pods | Overhead | Total | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| core | 1002 MB | 9 | 360 MB | 1.36 GB | Fits, ~0.65 GB headroom. The daily driver |
+| core + tls | 1102 MB | 10 | 400 MB | 1.47 GB | Fits |
+| core + tls + gitops | 1452 MB | 13 | 520 MB | 1.97 GB | **Does not fit.** Right at the ceiling, which in practice means over |
+| core + tls + observability | 1842 MB | 14 | 560 MB | 2.35 GB | **Does not fit** |
+| anything + the full security profile | | | | | **Does not fit** |
+
+That is a harder verdict than the 2026-09-07 version of this table gave, and the
+reason is the per-pod overhead factor, which was not known then. The arithmetic was
+optimistic because it counted only what pods report about themselves.
+
+**Practical consequence.** The observability and GitOps phases cannot run alongside a
+full core profile on the current allocation. Three ways out, in order of preference:
+
+1. **Grow the VMs.** With the lab running there is roughly 2.4 GB of host memory
+   spare, measured 2026-09-10. Moving 1 GB into zp-w-1 costs nothing and is reversible.
+2. **Run profiles one at a time**, which is what the profile mechanism is for and
+   which teaches the constraint honestly.
+3. **Buy RAM**, which removes the constraint and with it the exercise.
 
 The security profile at 750 MB cannot coexist with observability on this hardware.
 DevSecOps modules run with observability stopped, or after a memory upgrade.
