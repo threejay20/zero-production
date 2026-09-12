@@ -1,0 +1,70 @@
+﻿# Fills in resource requests for containers that do not declare their own.
+# See ADR-0012. An explicit declaration in a workload's own manifest always
+# wins; this only applies to blanks.
+#
+# Requests are grounded in measurements taken 2026-09-11:
+#   MetalLB speaker 19Mi, controller 16Mi
+#   cert-manager 21Mi, cainjector 16Mi, webhook 10Mi
+#   local-path-provisioner 46Mi
+#
+# No default CPU limit anywhere, per ADR-0009: CPU limits cause throttling
+# and CPU has never been this cluster's constraint.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: zp-defaults
+  namespace: metallb-system
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 32Mi
+      default:
+        memory: 256Mi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: zp-defaults
+  namespace: cert-manager
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 32Mi
+      default:
+        memory: 256Mi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: zp-defaults
+  namespace: default
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 32Mi
+      default:
+        memory: 256Mi
+---
+# kube-system gets a request but deliberately NO default memory limit.
+# A limit that turns out to be too low kills the container. These are the
+# Kubernetes distribution's own components and breaking them breaks the
+# cluster, so we improve the scheduler's arithmetic without adding a way
+# to kill things.
+# The request is higher here because local-path-provisioner measured 46Mi.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: zp-defaults
+  namespace: kube-system
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 64Mi

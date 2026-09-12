@@ -3,7 +3,7 @@
 Legend: `[ ]` not started, `[~]` in progress, `[x]` complete and demonstrated.
 A box is only ticked when I have **demonstrated** the skill, not when I have read about it.
 
-Last updated: 2026-09-11, end of Sprint 3.
+Last updated: 2026-09-12, end of Sprint 4.
 
 ## STARTUP
 ```
@@ -11,14 +11,14 @@ Last updated: 2026-09-11, end of Sprint 3.
 [x] Technical requirements
 [x] Non-functional requirements
 [~] Architecture                     homelab measured and corrected, AWS reference still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0011 written
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0012 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0011 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0012 written, 0002 to 0004 outstanding
                                      0010 supersedes the ingress decision in 0006
 ```
 
@@ -53,7 +53,7 @@ Last updated: 2026-09-11, end of Sprint 3.
 [~] CNI                       [x] Ingress                [x] NetworkPolicies
 [ ] Storage                   [ ] PersistentVolumes      [ ] PersistentVolumeClaims
 [ ] CSI                       [ ] ConfigMaps             [~] Secrets
-[ ] RBAC                      [ ] ServiceAccounts        [ ] Pod security
+[ ] RBAC                      [ ] ServiceAccounts        [~] Pod security
 [x] Helm                      [ ] GitOps                 [ ] Argo CD
 [ ] Monitoring                [ ] Logging                [ ] Tracing
 [ ] HPA                       [ ] Scaling                [~] HA concepts
@@ -115,6 +115,7 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | Helm | Chart pinned to 41.5.0, values kept in `kubernetes/traefik/values.yaml`, rendered with `helm template` and read before applying. Reading it caught that the real keys are `service.spec.type` and `accessLog`, not `service.type` and `logs.access` |
 | Networking | Two adapters per node with all cluster traffic on the host-only network, node name resolution via `/etc/hosts`, and MetalLB layer 2 proven by matching `arp -a` against the announcing node's MAC address |
 | TLS | A private certificate authority built from a self-signed bootstrap issuer, a root CA certificate and a CA issuer, with leaf certificates requested by annotation through cert-manager's ingress-shim. Proven by contrast: `SEC_E_UNTRUSTED_ROOT` before trusting the root, `200` after, and the certificate read out of the Secret with `certutil` rather than taken on trust from the server |
+| Pod security, partial | A LimitRange in four namespaces, with the before-and-after measured on the nodes: declared requests rose from 268Mi to 524Mi with no change in actual usage. Also demonstrated that admission rules are not retroactive, by applying the rule and watching seven containers keep their empty declarations until restarted |
 
 ## Corrections made
 
@@ -128,6 +129,8 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-10 | Host memory available was recorded as a single figure. It is a range from ~2.9 GB with a full working set to 7.25 GB with applications closed, and the single figure was misleading rather than merely imprecise |
 | 2026-09-11 | `lab-mode.ps1` was reported as freeing 0 GB on 2026-09-09. That run had nothing to close, so it measured nothing. A later run under conditions that exercised it released 1.31 GB |
 | 2026-09-11 | The 40 MB per pod overhead factor was **not** revised upward despite a reading implying 87 MB, because the baseline it was compared against was taken with cold caches and known to be optimistic. Recorded as a deliberate decision not to fit a model to two noisy points |
+| 2026-09-12 | Seven containers were declaring no resources at all, hiding 256 MB from the scheduler, about eleven percent of cluster capacity. One of them, local-path-provisioner, is part of K3s itself, so this was never only a third-party problem |
+| 2026-09-12 | Every commit message in the repository was rewritten in plain language. The originals described mechanisms rather than changes, which made the history unreadable by anyone not already holding the context |
 
 ## Current position
 
@@ -144,11 +147,13 @@ Two runbooks written and verified section by section against the live nodes, tho
 neither has been executed start to finish on a blank machine. Two chaos faults
 committed, both run end to end and both proven idempotent.
 
-**Next:** a LimitRange, since two of two third-party installs shipped with no resource
-requests and ADR-0009 currently governs only manifests written here. Then either Argo
-CD, which now fits, or Gateway API on the same Traefik, which makes the
-Ingress-to-Gateway migration itself the lesson. Observability does not fit without
-more memory.
+A LimitRange now fills in resource requests for software that declares none, which
+closed a 256 MB accounting error the scheduler had been carrying since MetalLB was
+installed.
+
+**Next:** either Argo CD, which now fits, or Gateway API on the same Traefik, which
+makes the Ingress-to-Gateway migration itself the lesson. Observability still does not
+fit without more memory.
 
 **Known gaps, carried forward:**
 
@@ -161,9 +166,10 @@ more memory.
    `zp-cp-1\Snapshots\*.sav` and `zp-w-1\Snapshots\*.sav`.
 4. One Traefik replica is a single point of failure for every service behind it.
    ADR-0010.
-5. **MetalLB and cert-manager both carry no resource requests**, two of two
-   third-party installs, which violates ADR-0009. Policy in a document is not policy
-   in the cluster. A LimitRange is the fix and it is now the highest-priority gap.
+5. ~~MetalLB and cert-manager carry no resource requests.~~ **Closed 2026-09-12** by
+   the LimitRange in ADR-0012. Seven containers had declared nothing, including K3s'
+   own local-path-provisioner, hiding 256 MB from the scheduler. Coverage is still
+   manual for namespaces created later.
 6. Every client that wants to reach `shiftpilot.lab` needs a manual hosts file entry
    **and a manual root certificate installation**. There is no DNS server for the lab
    and no way to distribute trust. ADR-0011.
