@@ -5,6 +5,27 @@
 **Recorded:** 2026-09-07, retroactively
 **Related:** ADR-0005 (virtualisation platform), ADR-0007 (node network design), ADR-0009 (readiness probes and resource requests)
 
+## In plain language
+
+This says which version of Kubernetes the lab runs, and what was deliberately switched
+off.
+
+Kubernetes comes in several packagings. This one, K3s, is a small complete version that
+fits on a laptop while still being the genuine article, so what is learned here works
+on a proper cluster.
+
+One choice costs memory on purpose. K3s offers a simple built-in database for storing
+the cluster's state, and a heavier one that every production cluster actually uses. We
+took the heavier one, because practising a backup and restore against the simple one
+would teach nothing that transfers anywhere.
+
+Two conveniences were switched off so that the work they hide has to be done by hand:
+the bundled web traffic router, and the piece that pretends there is a load balancer
+when there is not.
+
+The honest warning inside: this is not identical to what a large cluster runs, and one
+of the differences has already led to a wrong conclusion while debugging.
+
 ## Context
 
 The homelab runs Kubernetes across two virtual machines. Measured workload capacity on

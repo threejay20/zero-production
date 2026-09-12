@@ -4,6 +4,24 @@
 **Decided:** 2026-09-07
 **Related:** ADR-0006 (Kubernetes distribution), `docs/01-architecture/architecture-and-budget.md`
 
+## In plain language
+
+This sets two rules that every piece of software deployed here must follow.
+
+**Say how much memory you need.** Kubernetes decides which machine to put something on
+by adding up what everything has asked for. Anything that asks for nothing is counted
+as free, the machine quietly ends up overloaded, and something gets killed later on a
+machine that looked fine.
+
+**Provide a way to say whether you are ready.** Kubernetes checks this before sending
+any traffic, and before replacing a working copy with a new one. It is what stops a
+broken update from taking a service down, which was demonstrated rather than assumed.
+
+One choice in here is argued rather than stated. Memory gets an upper limit, because a
+program that leaks memory would otherwise take the whole machine down. Processor time
+deliberately gets no upper limit, because that limit is enforced by freezing the
+program in short bursts, which produces slowness nobody can trace.
+
 ## Context
 
 The cluster has a measured workload capacity of 2242 MB, split across two nodes as

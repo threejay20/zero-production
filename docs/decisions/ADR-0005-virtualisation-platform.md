@@ -5,6 +5,20 @@
 **Recorded:** 2026-09-07, retroactively
 **Related:** ADR-0006 (Kubernetes distribution), ADR-0007 (node network design), ADR-0008 (host hypervisor mode)
 
+## In plain language
+
+This says what the lab runs on, and why not something else.
+
+The lab needs several separate computers to practise on. There is one laptop, so they
+are simulated. The software doing the simulating is VirtualBox, chosen because this
+laptop runs Windows Home, which cannot use Microsoft's own equivalent at all, and
+because Windows has to stay usable for everyday work.
+
+Each simulated computer is a complete machine with its own operating system, rather
+than the lighter option of containers. That costs memory, and it buys the thing the
+project exists for: rebooting a machine, firewalling it, and losing it are all real
+here. With containers, none of them would be.
+
 ## Context
 
 The homelab must run a multi-node Kubernetes cluster with real node boundaries, so

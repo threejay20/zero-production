@@ -6,6 +6,23 @@
 **Referenced by:** `docs/runbooks/node-build.md`
 **Related:** ADR-0005 (virtualisation platform)
 
+## In plain language
+
+This records turning off a Windows security feature, and accepting what that costs.
+
+Virtual machines kept freezing with no explanation, and nothing inside them showed any
+fault. The cause was underneath them: Windows was using the processor's virtualisation
+hardware for its own protection feature, which left VirtualBox running in a slower
+fallback mode that was unstable on this machine.
+
+Turning that protection off fixed it. The cost is real. The feature exists to stop a
+malicious driver tampering with the Windows kernel, and it is now gone. Turning it off
+also removes several other Windows capabilities that depend on the same machinery.
+
+That trade is accepted for this laptop only, because it holds nothing belonging to
+anyone else. The record says plainly that it should be turned back on if that ever
+changes.
+
 ## Context
 
 Two guest hangs occurred during the first node builds, both with no useful evidence

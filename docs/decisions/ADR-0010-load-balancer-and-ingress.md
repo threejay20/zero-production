@@ -5,6 +5,26 @@
 **Supersedes:** the ingress controller decision recorded in ADR-0006
 **Related:** ADR-0006 (Kubernetes distribution), ADR-0007 (node network design), ADR-0009 (probes and resource requests)
 
+## In plain language
+
+This is how anything outside the cluster reaches what is inside it.
+
+Two pieces do the job. The first hands out network addresses and makes them findable,
+which on a rented cloud happens automatically and on a laptop does not happen at all
+unless something is installed to do it. The second reads the web address typed into a
+browser and sends the request to the right place, which is what lets one address serve
+many different sites.
+
+The software originally chosen for the second job was retired by its own maintainers
+six months before it was due to be installed, with no further security fixes ever. That
+was found by checking its current version before writing the install command. The
+replacement is actively maintained and also understands the newer standard, so the
+eventual move to that standard can be learned rather than forced.
+
+The honest limitation: only one machine at a time answers for an address. If it dies
+another takes over within seconds, so failing over is real. But traffic is never shared
+across both machines, which a real cloud load balancer would do.
+
 ## Context
 
 ADR-0006 disabled K3s' bundled servicelb, so a Service of `type: LoadBalancer` sits

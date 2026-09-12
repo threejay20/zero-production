@@ -4,6 +4,24 @@
 **Decided:** 2026-09-11
 **Related:** ADR-0010 (load balancer and ingress), ADR-0009 (probes and resource requests)
 
+## In plain language
+
+This is how the lab website gets a padlock in the browser.
+
+A certificate is a file saying "this really is shiftpilot.lab", signed by somebody the
+browser already trusts. The usual free source of these will not help, and the reason is
+not a technicality: it only signs for real internet addresses it can go and check, and
+shiftpilot.lab is a made-up name that exists only on this laptop. A signer that vouched
+for names it could not check would be worth nothing.
+
+So the cluster signs its own, and this laptop has been told to trust the cluster.
+Companies do exactly this for internal systems, and Amazon sells it as a service.
+
+Two costs, both written down. No other computer will trust these certificates unless
+the same file is installed on it by hand. And once one is issued there is no way to
+cancel it, which matters because the key that signs them could sign for any website in
+the world, not just this one.
+
 ## Context
 
 Ingress served plain HTTP. Traffic was unencrypted and no client had any way to verify

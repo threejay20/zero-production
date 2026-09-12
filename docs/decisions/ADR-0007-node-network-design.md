@@ -6,6 +6,23 @@
 **Referenced by:** `docs/runbooks/node-build.md`
 **Related:** ADR-0005 (virtualisation platform), ADR-0006 (Kubernetes distribution)
 
+## In plain language
+
+This says how the two lab machines are wired up.
+
+Each machine has two network connections doing two different jobs. One reaches the
+internet, so software can be downloaded. The other is a private connection used for
+everything the machines say to each other.
+
+The private one uses fixed addresses that never change. That matters because this is a
+laptop: it moves between WiFi networks, and if the machines' addresses moved with it,
+the cluster would break every time. The obvious alternative, giving each machine a real
+address on whatever network the laptop is on, was rejected for exactly that reason.
+
+The trap recorded here: the internet connection gives every machine the identical
+address, so any software that guesses which connection to use guesses wrong. It has to
+be told, twice, in two different places.
+
 ## Context
 
 The nodes need two things that pull in opposite directions.
