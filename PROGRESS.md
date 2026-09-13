@@ -3,7 +3,7 @@
 Legend: `[ ]` not started, `[~]` in progress, `[x]` complete and demonstrated.
 A box is only ticked when I have **demonstrated** the skill, not when I have read about it.
 
-Last updated: 2026-09-12, end of Sprint 4.
+Last updated: 2026-09-13, end of Sprint 5.
 
 ## STARTUP
 ```
@@ -11,14 +11,14 @@ Last updated: 2026-09-12, end of Sprint 4.
 [x] Technical requirements
 [x] Non-functional requirements
 [~] Architecture                     homelab measured and corrected, AWS reference still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0012 written
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0013 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0012 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0013 written, 0002 to 0004 outstanding
                                      0010 supersedes the ingress decision in 0006
 ```
 
@@ -54,7 +54,7 @@ Last updated: 2026-09-12, end of Sprint 4.
 [ ] Storage                   [ ] PersistentVolumes      [ ] PersistentVolumeClaims
 [ ] CSI                       [ ] ConfigMaps             [~] Secrets
 [ ] RBAC                      [ ] ServiceAccounts        [~] Pod security
-[x] Helm                      [ ] GitOps                 [ ] Argo CD
+[x] Helm                      [x] GitOps                 [x] Argo CD
 [ ] Monitoring                [ ] Logging                [ ] Tracing
 [ ] HPA                       [ ] Scaling                [~] HA concepts
 [~] Troubleshooting           [ ] Disaster recovery      [ ] Security
@@ -63,7 +63,7 @@ Last updated: 2026-09-12, end of Sprint 4.
 ## CI/CD
 ```
 [ ] CI                        [ ] CD                     [ ] GitHub Actions
-[ ] Container registry        [ ] Image scanning         [ ] GitOps deployment
+[ ] Container registry        [ ] Image scanning         [x] GitOps deployment
 [~] Rollbacks
 ```
 
@@ -116,6 +116,7 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | Networking | Two adapters per node with all cluster traffic on the host-only network, node name resolution via `/etc/hosts`, and MetalLB layer 2 proven by matching `arp -a` against the announcing node's MAC address |
 | TLS | A private certificate authority built from a self-signed bootstrap issuer, a root CA certificate and a CA issuer, with leaf certificates requested by annotation through cert-manager's ingress-shim. Proven by contrast: `SEC_E_UNTRUSTED_ROOT` before trusting the root, `200` after, and the certificate read out of the Secret with `certutil` rather than taken on trust from the server |
 | Pod security, partial | A LimitRange in four namespaces, with the before-and-after measured on the nodes: declared requests rose from 268Mi to 524Mi with no change in actual usage. Also demonstrated that admission rules are not retroactive, by applying the rule and watching seven containers keep their empty declarations until restarted |
+| GitOps, Argo CD | Installed trimmed to fit, reading a private repository through a read-only deploy key scoped to that one repository. Proven in three stages: adopted existing objects with no restarts, then reported `OutOfSync` after a hand-made `kubectl scale` while deliberately having no permission to act, then reverted the same change unaided once self-healing was enabled. Pruning left off on purpose |
 
 ## Corrections made
 
@@ -131,6 +132,8 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-11 | The 40 MB per pod overhead factor was **not** revised upward despite a reading implying 87 MB, because the baseline it was compared against was taken with cold caches and known to be optimistic. Recorded as a deliberate decision not to fit a model to two noisy points |
 | 2026-09-12 | Seven containers were declaring no resources at all, hiding 256 MB from the scheduler, about eleven percent of cluster capacity. One of them, local-path-provisioner, is part of K3s itself, so this was never only a third-party problem |
 | 2026-09-12 | Every commit message in the repository was rewritten in plain language. The originals described mechanisms rather than changes, which made the history unreadable by anyone not already holding the context |
+| 2026-09-13 | The per-pod memory overhead was modelled as a constant 40 MB from a single observation. Two further installations landed at 87 MB and 61 MB, so it is not a constant. Planning figure raised to 75 MB, near the top of the observed range, and a hypothesis recorded that it scales with container image size. Several profile combinations moved from "fits" to "does not fit" as a result |
+| 2026-09-13 | The budget compared full planned profile totals against current remaining headroom, which double-counts the platform components already running. The two questions are now separated: what can be added today, and what the full planned platform needs |
 
 ## Current position
 
@@ -147,13 +150,13 @@ Two runbooks written and verified section by section against the live nodes, tho
 neither has been executed start to finish on a blank machine. Two chaos faults
 committed, both run end to end and both proven idempotent.
 
-A LimitRange now fills in resource requests for software that declares none, which
-closed a 256 MB accounting error the scheduler had been carrying since MetalLB was
-installed.
+Argo CD watches the `kubernetes` folder of this repository and puts back anything that
+drifts from it. Pruning is deliberately off.
 
-**Next:** either Argo CD, which now fits, or Gateway API on the same Traefik, which
-makes the Ingress-to-Gateway migration itself the lesson. Observability still does not
-fit without more memory.
+**Next:** a secrets mechanism, because the one credential Argo CD needs cannot itself
+live in the repository and that is the largest hole in the GitOps model. Then
+observability, which now fits in the measured headroom, or Gateway API on the same
+Traefik.
 
 **Known gaps, carried forward:**
 
@@ -181,6 +184,20 @@ fit without more memory.
     base64-encoded and not encrypted. It can sign for any name, including real ones,
     on any machine that trusts it.
 12. The root certificate is valid for five years with no rotation plan.
+13. **The repository credential Argo CD uses is not in the repository**, and cannot be
+    without a secrets mechanism. Any secret this cluster needs is currently applied by
+    hand and sits outside the GitOps model entirely. ADR-0013.
+14. Only the `kubernetes` folder is managed by Argo CD. Traefik, cert-manager, MetalLB
+    and Argo CD itself were installed with Helm by hand. Their settings are in git;
+    their installation is not. This is partial GitOps and should be described that way.
+15. Argo CD's ApplicationSet controller is disabled by scaling it to zero, because the
+    chart no longer offers a switch. A future chart version could quietly restore it.
+16. Rebuilding the cluster requires applying `argocd/application.yaml` and the
+    `zp-repo` secret by hand before anything else works. That runbook does not exist.
+17. There is no review step before a change reaches the cluster. One author, no branch
+    protection, and Argo CD deploys a bad commit exactly as reliably as a good one.
+18. The initial Argo CD admin password has not been changed and the
+    `argocd-initial-admin-secret` has not been deleted.
 7. The two nodes are running different kernels, 6.8.0-139 on zp-cp-1 and 6.8.0-138 on
    zp-w-1, because unattended-upgrades lands patches on different days and
    `Automatic-Reboot` is off. Configuration drift, harmless today.

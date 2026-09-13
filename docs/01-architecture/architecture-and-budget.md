@@ -270,14 +270,14 @@ Keep at least 15 percent of C: free so Windows stays healthy.
 
 ### Inside the cluster: measured capacity
 
-Taken 2026-09-11, with MetalLB, Traefik and cert-manager installed alongside the two
-`web` nginx pods. zp-w-1 was grown from 1536 MB to 2048 MB on 2026-09-11.
+Taken 2026-09-13, with MetalLB, Traefik, cert-manager and Argo CD installed alongside
+the two `web` nginx pods.
 
 | Node | Allocated | Kernel sees | Used | **Available** |
 | --- | --- | --- | --- | --- |
-| zp-cp-1 | 2048 MB | 1967 MB | 1147 MB | **820 MB** |
-| zp-w-1 | 2048 MB | 1967 MB | 492 MB | **1475 MB** |
-| **Cluster workload capacity** | | | | **2295 MB, 2.24 GB** |
+| zp-cp-1 | 2048 MB | 1967 MB | 1288 MB | **679 MB** |
+| zp-w-1 | 2048 MB | 1967 MB | 788 MB | **1179 MB** |
+| **Headroom remaining** | | | | **1858 MB, 1.81 GB** |
 
 History, same measurement each time:
 
@@ -287,6 +287,22 @@ History, same measurement each time:
 | 2026-09-10 | 1026 MB | 986 MB | 2012 MB | MetalLB and Traefik added |
 | 2026-09-11, after boot | 1101 MB | 1503 MB | 2604 MB | zp-w-1 grown by 512 MB. Cold caches, optimistic |
 | 2026-09-11, settled | 820 MB | 1475 MB | 2295 MB | cert-manager added, caches warm |
+| 2026-09-13 | 679 MB | 1179 MB | 1858 MB | Argo CD added |
+
+**A distinction this document previously blurred.** The figure above is *headroom
+remaining given what is installed today*, not total cluster capacity. The profile
+tables further down plan for a future state that includes PostgreSQL and the ShiftPilot
+application, neither of which exists yet. Comparing a full profile total against
+current headroom double-counts the platform components already running and produces a
+verdict that is too pessimistic.
+
+What is actually running today: K3s, MetalLB, Traefik, cert-manager, Argo CD, and two
+nginx pods. Everything else in the profile tables is planned.
+
+**zp-cp-1 is the tighter node at 679 MB** and has been since the worker was grown. It
+carries etcd, the API server, CoreDNS and metrics-server before any workload lands on
+it. Anything large scheduled next should be expected to land on zp-w-1, and if it does
+not, that is worth investigating rather than accepting.
 
 **zp-cp-1 is now the tighter node**, despite having the same allocation as the worker.
 It carries etcd, the API server, CoreDNS and metrics-server before any workload lands
@@ -330,20 +346,36 @@ pod. Cluster autoscaling exists in large part to solve this.
 
 ### The per-pod overhead factor
 
-Derived 2026-09-10 from installing MetalLB and Traefik: four new pods reported 72 MB
-between them, and node capacity fell by 230 MB. The difference is **roughly 40 MB per
-pod** of runtime bookkeeping, network namespaces and image page cache.
+A pod costs the node more than `kubectl top pod` reports for it. The extra is container
+runtime bookkeeping, network namespaces, and page cache holding the container image.
 
-**Every profile total below therefore adds 40 MB per pod.** Ignoring it is what makes
-a plan fit on paper and not on the cluster.
+Three measurements, each taken as the difference in node-level available memory across
+one installation:
 
-**The factor is a lower bound and deliberately not revised yet.** Installing
-cert-manager on 2026-09-11 added three pods reporting 47 MB while capacity fell
-309 MB, which would imply 87 MB per pod. That reading is not trusted: the figure it
-was compared against was taken minutes after a reboot with cold page caches and was
-recorded as optimistic at the time, so cert-manager's true cost and normal cache
-warming cannot be separated. Two noisy measurements do not justify changing a model.
-Revisit when the observability stack provides a larger sample.
+| Install | Date | Pods | Reported by `kubectl top` | Node capacity lost | Implied overhead per pod |
+| --- | --- | --- | --- | --- | --- |
+| MetalLB and Traefik | 2026-09-10 | 4 | 72 MB | 230 MB | ~40 MB |
+| cert-manager | 2026-09-11 | 3 | 47 MB | 309 MB | ~87 MB |
+| Argo CD | 2026-09-13 | 4 | 192 MB | 437 MB | ~61 MB |
+
+**This was modelled as a constant and it is not one.** The original 40 MB figure was
+taken from a single observation, and two further observations landed at 87 and 61. A
+spread of 40 to 87 is too wide to be noise around a fixed value.
+
+**Working hypothesis: the overhead scales with container image size**, because page
+cache holding the image is part of it, and Argo CD and cert-manager ship substantially
+larger images than nginx-alpine. This has not been tested by measuring image sizes
+against the figures, and should be.
+
+**Planning figure: 75 MB per pod**, near the top of the observed range rather than the
+middle. Underestimating this produces a plan that fits on paper and not on the cluster,
+which has already happened once in this document. Overestimating it costs some unused
+headroom, which is the cheaper error.
+
+A note on the 2026-09-11 reading, which is the least trustworthy of the three: the
+baseline it was measured against was taken minutes after a reboot with cold page
+caches and was recorded as optimistic at the time. It is kept in the table because
+discarding inconvenient measurements is how models stay wrong.
 
 ### Revised profiles, fitted to 1.96 GB
 
@@ -382,11 +414,13 @@ measurement the first time the component runs.
 | Alertmanager | 60 MB | Unchanged |
 | **observability subtotal** | **~740 MB** | Was 1.41 GB |
 
-**gitops**:
+**gitops**, installed 2026-09-13:
 
-| Component | RAM | Change |
-| --- | --- | --- |
-| Argo CD with dex, notifications and applicationset disabled | 350 MB | Was 700 MB for the full stack |
+| Component | Pods | RAM | Note |
+| --- | --- | --- | --- |
+| Argo CD with dex, notifications and ApplicationSet disabled | 4 | 192 MB | **Measured** 2026-09-13: controller 134 MB, server 30 MB, repo-server 23 MB, redis 5 MB. Estimated at 350 MB, so the estimate was nearly double. The controller is the whole story; redis is negligible. See ADR-0013 |
+| Per-pod overhead, 4 x 75 MB | | 300 MB | |
+| **gitops subtotal** | 4 | **492 MB** | |
 
 **Deferred until the memory constraint changes.** These are not cancelled. They are
 out of budget, and each is named so the omission is visible rather than forgotten.
@@ -403,19 +437,42 @@ out of budget, and each is named so the omission is visible rather than forgotte
 
 ### What fits, stated plainly
 
-Against **2295 MB** measured on 2026-09-11, and including the 40 MB per pod overhead:
+Two different questions get asked of this section and they have different answers.
 
-| Profile combination | Components | Pods | Overhead | Total | Verdict |
+### What can be added right now
+
+Measured headroom on 2026-09-13, with the platform and two nginx pods running:
+**1858 MB**.
+
+| Candidate | Components | Pods | Overhead at 75 MB | Total | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| core | 1002 MB | 9 | 360 MB | 1.33 GB | Fits, ~0.91 GB headroom. The daily driver |
-| core + tls | 1049 MB | 12 | 480 MB | 1.49 GB | Fits, ~0.78 GB headroom. **This is the current running state** |
-| core + tls + gitops | 1399 MB | 15 | 600 MB | 1.95 GB | Fits, ~0.33 GB headroom. Tight but workable |
-| core + tls + observability | 1789 MB | 16 | 640 MB | 2.37 GB | **Does not fit** |
-| core + tls + observability + gitops | 2139 MB | 19 | 760 MB | 2.83 GB | **Does not fit** |
-| anything + the full security profile | | | | | **Does not fit** |
+| observability | 740 MB | 4 | 300 MB | 1040 MB | **Fits**, leaving ~818 MB |
+| security, full | 750 MB | 3 | 225 MB | 975 MB | **Fits**, leaving ~883 MB |
+| observability + security | 1490 MB | 7 | 525 MB | 2015 MB | **Does not fit** |
 
-Growing zp-w-1 by 512 MB on 2026-09-11 moved GitOps from "does not fit" to "fits,
-tight". Observability still does not, and adding it is the next capacity decision.
+Placement has to be checked as well as the total. Prometheus at 350 MB plus overhead
+must land on a single node, and only zp-w-1 has room at 1179 MB.
+
+### What the full planned platform needs
+
+This is the future state, including PostgreSQL and the ShiftPilot application, neither
+of which is built. It is planned against the cluster's total workload capacity rather
+than today's remaining headroom.
+
+| Profile combination | Components | Pods | Overhead at 75 MB | Total |
+| --- | --- | --- | --- | --- |
+| core | 1002 MB | 9 | 675 MB | 1.64 GB |
+| core + tls | 1049 MB | 12 | 900 MB | 1.90 GB |
+| core + tls + gitops | 1241 MB | 16 | 1200 MB | 2.38 GB |
+| core + tls + gitops + observability | 1981 MB | 20 | 1500 MB | 3.40 GB |
+
+Against roughly 2.6 GB of total capacity, the full platform plus GitOps is already at
+the ceiling, and adding observability to it is not possible on the current allocation.
+
+**Raising the overhead figure from 40 MB to 75 MB moved several of these from "fits" to
+"does not fit".** That is the second time a correction to this document has made the
+outlook worse, and both times the correction was right. A capacity model that only ever
+improves when you measure it is not being measured.
 
 **Ways out, in order of preference:**
 

@@ -21,6 +21,14 @@ spec:
     # Only used for objects that do not name a namespace themselves.
     namespace: default
 
-  # No syncPolicy on purpose. Argo CD will report differences and do
-  # nothing about them until told. Automation comes after we have seen
-  # it observe correctly.
+  syncPolicy:
+    automated:
+      # Put managed objects back the way the repository says. This is the
+      # safe half: the worst case is undoing a change somebody made by hand,
+      # which is the point.
+      selfHeal: true
+      # Delete objects that exist in the cluster but not in the repository.
+      # Deliberately OFF. A deleted file, a mistyped path or the wrong
+      # branch would all become real deletions. Not enabled until there is
+      # a reason and a tested recovery.
+      prune: false
