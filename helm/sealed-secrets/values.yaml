@@ -1,0 +1,22 @@
+﻿# Sealed Secrets, chart 2.20.0, controller 0.40.0. See ADR-0014.
+
+# The chart defaults to Docker Hub under the bitnami name. Bitnami wound
+# down its free Docker Hub catalogue in August 2025 and moved most images
+# to an archive that receives no updates. The project publishes the same
+# image to GitHub's registry, which is also where it signs them, so we
+# point there deliberately rather than relying on the default.
+image:
+  registry: ghcr.io
+  repository: bitnami/sealed-secrets-controller
+
+# kubeseal looks for a controller with this name in kube-system by
+# default. Matching it means the command works with no arguments.
+fullnameOverride: sealed-secrets-controller
+
+# ADR-0009.
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 192Mi

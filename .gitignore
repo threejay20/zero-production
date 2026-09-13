@@ -15,6 +15,27 @@ node-token
 .env
 .env.*
 
+# --- Narrow exceptions to the *secrets* rule above. ---
+#
+# Git cannot re-include a file whose parent directory is excluded, so each
+# directory has to be un-ignored before anything inside it can be.
+#
+# kubernetes/secrets/ holds SealedSecret objects, which are encrypted and
+# safe to publish. Only files ending .sealed.yaml are allowed back in, so a
+# plaintext Secret dropped in that folder is still blocked by the rule
+# above. The naming convention is doing the safety work.
+!kubernetes/secrets/
+!kubernetes/secrets/*.sealed.yaml
+#
+# helm/sealed-secrets/ holds chart settings, not secrets. It is only caught
+# because the product's name contains the word. One named file, not a
+# pattern.
+!helm/sealed-secrets/
+!helm/sealed-secrets/values.yaml
+#
+# Neither exception is a substitute for checking what you are committing.
+# See ADR-0014.
+
 # --- VM and disk artifacts ---
 *.vdi
 *.vmdk
