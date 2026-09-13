@@ -1,0 +1,64 @@
+﻿# Argo CD, chart 10.9.0, app v3.5.2. See ADR-0013.
+
+global:
+  domain: argocd.shiftpilot.lab
+
+configs:
+  params:
+    # Argo CD's own web server runs plain HTTP. Traefik terminates TLS in
+    # front of it, so doing it twice would only add a second certificate to
+    # manage for no benefit.
+    server.insecure: true
+
+# Single sign-on. Not wanted: there is one user.
+dex:
+  enabled: false
+
+# Sends alerts to Slack and similar. Nothing to send them to yet.
+notifications:
+  enabled: false
+
+# Chart 10.9.0 removed applicationSet.enabled, so scaling to zero is the
+# only way not to run it. Not needed until there are many clusters.
+applicationSet:
+  replicas: 0
+
+# ADR-0009 everywhere: memory request and limit, CPU request, no CPU limit.
+controller:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 160Mi
+    limits:
+      memory: 512Mi
+
+repoServer:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 96Mi
+    limits:
+      memory: 320Mi
+
+redis:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+server:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: zp-lab-ca
+    hostname: argocd.shiftpilot.lab
+    tls: true

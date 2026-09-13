@@ -1,0 +1,26 @@
+﻿# Applied by hand, once. Argo CD cannot deliver the instruction that tells
+# it what to watch, so this file sits outside the watched folder.
+# See ADR-0013.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: zp-cluster
+  namespace: argocd
+spec:
+  project: default
+
+  source:
+    repoURL: git@github.com:threejay20/zero-production.git
+    targetRevision: main
+    path: kubernetes
+    directory:
+      recurse: true
+
+  destination:
+    server: https://kubernetes.default.svc
+    # Only used for objects that do not name a namespace themselves.
+    namespace: default
+
+  # No syncPolicy on purpose. Argo CD will report differences and do
+  # nothing about them until told. Automation comes after we have seen
+  # it observe correctly.
