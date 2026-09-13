@@ -288,6 +288,13 @@ History, same measurement each time:
 | 2026-09-11, after boot | 1101 MB | 1503 MB | 2604 MB | zp-w-1 grown by 512 MB. Cold caches, optimistic |
 | 2026-09-11, settled | 820 MB | 1475 MB | 2295 MB | cert-manager added, caches warm |
 | 2026-09-13 | 679 MB | 1179 MB | 1858 MB | Argo CD added |
+| 2026-09-13, later | 670 MB | 1234 MB | 1904 MB | Sealed Secrets added. Capacity apparently **rose** by 46 MB while gaining a pod |
+
+**That last row is the noise floor made visible.** Sealed Secrets measures 10 MB and the
+node-level figure moved 46 MB in the wrong direction, because page cache shifted between
+the two readings by more than the component costs. This method cannot resolve anything
+much under 50 MB, which is a reason to treat the per-pod overhead figure as a planning
+convention rather than something to refine with small installations.
 
 **A distinction this document previously blurred.** The figure above is *headroom
 remaining given what is installed today*, not total cluster capacity. The profile
@@ -395,6 +402,14 @@ measurement the first time the component runs.
 | Component subtotal | 9 | 1002 MB | |
 | Per-pod overhead, 9 x 40 MB | | 360 MB | |
 | **core subtotal** | | **~1.36 GB** | |
+
+**secrets**, installed 2026-09-13:
+
+| Component | Pods | RAM | Note |
+| --- | --- | --- | --- |
+| Sealed Secrets controller | 1 | 10 MB | **Measured** 2026-09-13, and below the noise floor of the node-level method. See ADR-0014 |
+| Per-pod overhead, 1 x 75 MB | | 75 MB | |
+| **secrets subtotal** | 1 | **85 MB** | |
 
 **tls**, installed 2026-09-11:
 
