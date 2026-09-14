@@ -1,0 +1,6 @@
+# Namespaces that Argo CD should create. Kept separate so that anything
+# needing a namespace can rely on it existing first.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
