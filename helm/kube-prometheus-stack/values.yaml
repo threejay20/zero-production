@@ -1,0 +1,121 @@
+﻿# kube-prometheus-stack 91.4.0, Prometheus Operator v0.94.0. See ADR-0015.
+
+# K3s runs the scheduler, controller manager, etcd and kube-proxy inside a
+# single binary, so the separate metrics endpoints this chart expects do not
+# exist. Left enabled they produce four permanently-failing targets and a
+# wall of false alerts on day one. See ADR-0006 on K3s differences.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeEtcd:
+  enabled: false
+
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+prometheus:
+  prometheusSpec:
+    # Retention is the main lever on what a metrics system costs. The
+    # default is 15 days at 30 second sampling. Two days at 60 seconds is
+    # roughly a quarter of the data for a lab that is not running overnight.
+    retention: 2d
+    scrapeInterval: 60s
+    evaluationInterval: 60s
+
+    # Pinned to zp-w-1, which carries the workload=general label set when
+    # K3s was installed. zp-cp-1 had 652 MB free and this pod wants 300.
+    nodeSelector:
+      workload: general
+
+    resources:
+      requests:
+        cpu: 100m
+        memory: 300Mi
+      limits:
+        memory: 700Mi
+
+    # Real disk. Without this, metrics live inside the pod and every
+    # restart loses all history, which defeats the point of collecting it.
+    # 4Gi is far more than 2 days needs, because this storage class cannot
+    # be expanded later.
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 4Gi
+
+alertmanager:
+  alertmanagerSpec:
+    nodeSelector:
+      workload: general
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
+
+grafana:
+  # Password comes from the sealed secret delivered by Argo CD, not from
+  # this file. See ADR-0014.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+
+  nodeSelector:
+    workload: general
+
+  resources:
+    requests:
+      cpu: 20m
+      memory: 96Mi
+    limits:
+      memory: 256Mi
+
+  # No disk. Dashboards that ship with the chart are recreated on every
+  # start; anything drawn by hand in the interface is lost on restart. That
+  # is an accepted trade, and the reason dashboards belong in git.
+  persistence:
+    enabled: false
+
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: zp-lab-ca
+    hosts:
+      - grafana.shiftpilot.lab
+    tls:
+      - secretName: grafana-tls
+        hosts:
+          - grafana.shiftpilot.lab
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 48Mi
+    limits:
+      memory: 160Mi
+
+# A DaemonSet, so it runs on every node including the control plane. No
+# node selector: machine metrics are only useful if every machine reports.
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
