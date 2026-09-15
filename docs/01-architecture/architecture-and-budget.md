@@ -230,7 +230,23 @@ open, and it varies by more than 4 GB. A single figure here was the original mis
 | After `lab-mode.ps1`, VMs not yet started | 5.9 GB | **Measured** 2026-09-10 |
 | Applications already closed, VMs not started | 7.25 GB | **Measured** 2026-09-09 |
 | **`lab-mode.ps1` releases** | **1.31 GB** | **Measured** 2026-09-10 |
+| With the lab running, before the nodes were grown | 3.46 GB | **Measured** 2026-09-15 |
+| With the lab running, after the nodes were grown | **1.38 GB** | **Measured** 2026-09-15 |
 | VM allocation as built | 3.5 GB | zp-cp-1 2048 MB, zp-w-1 1536 MB |
+| VM allocation from 2026-09-11 | 4.0 GB | Both nodes 2048 MB |
+| **VM allocation now** | **5.0 GB** | Both nodes 2560 MB, grown after the 2026-09-15 incident |
+
+**The host safety rule is currently breached.** The rule further down this document says
+leave at least 1.5 GB available on the host with the lab running. The measurement on
+2026-09-15 was **1.38 GB**. That is recorded here rather than quietly adjusted, because
+a rule that moves whenever it is inconvenient is not a rule.
+
+It is breached because both nodes were grown by 512 MB each in response to the control
+plane restart, which was the right immediate fix and used memory the host did not really
+have. The decision that resolves it is item 6 of that postmortem and is still open: buy
+memory, or shrink the lab. Note that the desktop application used to run these sessions
+accounts for roughly 3.6 GB on its own, so the honest version of the question is whether
+the lab and these sessions need to run at the same time.
 
 **Two findings fall straight out of that table.**
 
@@ -246,9 +262,12 @@ running. A run on 2026-09-09 freed nothing at all because they were already clos
 is not a measurement**, and recording 0 GB from that run would have replaced one wrong
 number with another.
 
-With the lab running there is roughly 2.4 GB of host memory still spare, which means
-growing the VMs is possible. That is deliberately deferred: it would invalidate the
-cluster measurements below, and one variable changes at a time.
+With the lab running there was roughly 2.4 GB of host memory spare when this was
+written, which meant growing the VMs was possible. That was deliberately deferred so
+that one variable changed at a time. **It was spent on 2026-09-15**, under pressure,
+after the control plane restarted mid-install. Growing them was the right fix and it
+was taken as an emergency rather than as a plan, which is the less good way to spend
+headroom.
 
 CPU has not been a constraint at any point. The i7-1260P has 4 performance cores plus
 8 efficiency cores, 16 threads total. RAM is the binding constraint and CPU is not
@@ -260,8 +279,8 @@ Disk: roughly 442 GB free, and not a constraint.
 | --- | --- | --- |
 | Two VM disks, thin provisioned, 40 GB cap each | ~40 GB actual | Estimated |
 | Container images and registry cache | 25 GB | Estimated |
-| Prometheus TSDB, reduced retention | 1 GB | Estimated |
-| Loki, reduced retention | 1 GB | Estimated |
+| Prometheus TSDB, 2 day retention | ~2.2 GB | **Measured rate** 2026-09-15: 31 MB in the first 40 minutes, extrapolating to roughly **1.1 GB per day**. The volume is provisioned at 4Gi and **cannot be expanded**, which is why it was sized against the measured rate rather than the estimate |
+| Loki, reduced retention | 1 GB | Estimated, not installed |
 | PostgreSQL data plus local backups | 10 GB | Estimated |
 | ISOs and base images | 15 GB | Estimated |
 | **Total** | **~92 GB**, leaving over 350 GB free | |
@@ -289,6 +308,15 @@ History, same measurement each time:
 | 2026-09-11, settled | 820 MB | 1475 MB | 2295 MB | cert-manager added, caches warm |
 | 2026-09-13 | 679 MB | 1179 MB | 1858 MB | Argo CD added |
 | 2026-09-13, later | 670 MB | 1234 MB | 1904 MB | Sealed Secrets added. Capacity apparently **rose** by 46 MB while gaining a pod |
+| 2026-09-15, before | 652 MB | 1211 MB | 1863 MB | Baseline before the monitoring install |
+| 2026-09-15, mid-incident | 491 MB | 363 MB | 854 MB | Monitoring installed, nodes still at 2048 MB. zp-w-1 down to 363 MB |
+| 2026-09-15, after growing both nodes to 2560 MB | 819 MB | 946 MB | 1765 MB | Monitoring running. Each node gained 512 MB and the cluster gained 911 MB of headroom |
+
+**Read the mid-incident row before reading anything else in this table.** zp-w-1 at
+363 MB available is the number that matters. The monitoring stack landed almost entirely
+on that node by design, and it took it from comfortable to nearly out. The control plane
+restart that happened during this install is written up in
+`docs/postmortems/2026-09-15-control-plane-restart.md`.
 
 **That last row is the noise floor made visible.** Sealed Secrets measures 10 MB and the
 node-level figure moved 46 MB in the wrong direction, because page cache shifted between
@@ -311,9 +339,10 @@ carries etcd, the API server, CoreDNS and metrics-server before any workload lan
 it. Anything large scheduled next should be expected to land on zp-w-1, and if it does
 not, that is worth investigating rather than accepting.
 
-**zp-cp-1 is now the tighter node**, despite having the same allocation as the worker.
-It carries etcd, the API server, CoreDNS and metrics-server before any workload lands
-on it. Worth watching when Prometheus arrives.
+**That expectation was then acted on rather than left to chance.** Prometheus, Grafana
+and Alertmanager were pinned to zp-w-1 with a node selector when monitoring was
+installed on 2026-09-15, rather than trusting the scheduler to make the same judgement.
+See ADR-0015.
 
 **The 230 MB difference is larger than the pods that caused it.** `kubectl top pod`
 reports 54 MB for MetalLB's three pods and 18 MB for Traefik, 72 MB in total. The
@@ -419,15 +448,45 @@ measurement the first time the component runs.
 | Per-pod overhead, 3 x 40 MB | | 120 MB | |
 | **tls subtotal** | 3 | **167 MB** | |
 
-**observability**, retuned for this cluster:
+**observability**, metrics installed 2026-09-15:
 
-| Component | RAM | Change from original |
-| --- | --- | --- |
-| Prometheus, 3 day retention, reduced scrape set | 350 MB | Was 800 MB at 15 days |
-| Grafana | 128 MB | Was 200 MB |
-| Loki, single binary, filesystem, 3 day | 200 MB | Was 350 MB |
-| Alertmanager | 60 MB | Unchanged |
-| **observability subtotal** | **~740 MB** | Was 1.41 GB |
+| Component | Pods | RAM | Note |
+| --- | --- | --- | --- |
+| Prometheus, 2 day retention, 60 second sampling, four K3s monitors disabled | 1 | 356 MB | **Measured** 2026-09-15. Estimated at 350 MB, so the estimate was almost exact |
+| Grafana | 1 | 381 MB | **Measured** 2026-09-15. Estimated at 128 MB. **Three times over, the worst estimate in the project so far.** It runs three containers rather than one: Grafana plus two sidecars that load dashboards and datasources. The estimate counted only the first |
+| kube-state-metrics | 1 | 59 MB | **Measured** 2026-09-15. Never separately budgeted |
+| Alertmanager | 1 | 37 MB | **Measured** 2026-09-15. Estimated at 60 MB |
+| Prometheus Operator | 1 | 20 MB | **Measured** 2026-09-15. Never separately budgeted |
+| node-exporter, DaemonSet, one per node | 2 | 32 MB | **Measured** 2026-09-15: 17 MB and 15 MB. Never separately budgeted |
+| Component subtotal | 7 | **885 MB** | Estimated at 740 MB including Loki |
+| Per-pod overhead, 7 x 75 MB | | 525 MB | |
+| **observability subtotal** | 7 | **~1.38 GB** | |
+| Loki, single binary, filesystem, 2 day | 1 | 200 MB | **Not installed.** Logs are a separate decision and are not in the figure above |
+
+**Reasonable in aggregate, badly wrong in distribution.** The total came in 145 MB over
+an estimate that did not include three of the seven pods, which looks like luck and
+mostly is. Grafana being three times its estimate was cancelled out by Alertmanager
+being under and by two components that were never counted at all.
+
+The transferable lesson: **budget by pod, not by product name.** Three of the seven
+things running here were invisible to the estimate because the estimate was a list of
+products and the cluster schedules pods. A quick `kubectl get pods -n <namespace>` after
+any install, compared against what was budgeted, catches this in seconds.
+
+### The cost of installing is not the cost of running
+
+Every figure in this document measures what a component uses **while running**. Nothing
+measured what it costs **while arriving**, and on 2026-09-15 that omission caused the
+project's first outage.
+
+The monitoring install created ten custom resource definitions and several dozen objects
+in a few seconds. That burst of writes made etcd slow enough that the control plane
+missed a lease renewal and restarted itself. The steady-state arithmetic was correct and
+the install still failed.
+
+**Rule that follows: check headroom immediately before a large install, not only when
+planning one**, and expect the transient cost to exceed the steady-state cost. On a
+single control plane node there is nothing to absorb it.
 
 **gitops**, installed 2026-09-13:
 
@@ -456,17 +515,25 @@ Two different questions get asked of this section and they have different answer
 
 ### What can be added right now
 
-Measured headroom on 2026-09-13, with the platform and two nginx pods running:
-**1858 MB**.
+Measured headroom on 2026-09-15, with the platform, monitoring and two nginx pods
+running on nodes now allocated 2560 MB each: **1765 MB**, of which 946 MB is on zp-w-1
+and 819 MB on zp-cp-1.
 
 | Candidate | Components | Pods | Overhead at 75 MB | Total | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| observability | 740 MB | 4 | 300 MB | 1040 MB | **Fits**, leaving ~818 MB |
-| security, full | 750 MB | 3 | 225 MB | 975 MB | **Fits**, leaving ~883 MB |
-| observability + security | 1490 MB | 7 | 525 MB | 2015 MB | **Does not fit** |
+| security, full | 750 MB | 3 | 225 MB | 975 MB | **Fits in aggregate, does not fit on a node.** 975 MB against 946 MB on zp-w-1, and the control plane node should not take it |
+| Loki, single binary | 200 MB | 1 | 75 MB | 275 MB | **Fits**, leaving ~1490 MB |
+| Black-box probing, blackbox-exporter | 30 MB | 1 | 75 MB | 105 MB | **Fits.** This is the next piece of work and it is cheap |
+| ShiftPilot api plus PostgreSQL | 684 MB | 3 | 225 MB | 909 MB | **Fits by 37 MB on zp-w-1.** Too close to attempt without freeing something first |
 
-Placement has to be checked as well as the total. Prometheus at 350 MB plus overhead
-must land on a single node, and only zp-w-1 has room at 1179 MB.
+**The verdict changed shape rather than getting worse.** Before monitoring there was
+1858 MB and the security profile fitted. There is now 1765 MB and it does not, because
+the remaining headroom is split more evenly across two nodes and no single node has room
+for it. Total capacity went up; what can actually be scheduled went down.
+
+Placement has to be checked as well as the total, and this is the first time in this
+document that the placement check has changed an answer rather than merely confirmed
+one.
 
 ### What the full planned platform needs
 
@@ -479,10 +546,14 @@ than today's remaining headroom.
 | core | 1002 MB | 9 | 675 MB | 1.64 GB |
 | core + tls | 1049 MB | 12 | 900 MB | 1.90 GB |
 | core + tls + gitops | 1241 MB | 16 | 1200 MB | 2.38 GB |
-| core + tls + gitops + observability | 1981 MB | 20 | 1500 MB | 3.40 GB |
+| core + tls + gitops + secrets | 1251 MB | 17 | 1275 MB | 2.47 GB |
+| core + tls + gitops + secrets + observability | 2136 MB | 24 | 1800 MB | **3.85 GB** |
 
-Against roughly 2.6 GB of total capacity, the full platform plus GitOps is already at
-the ceiling, and adding observability to it is not possible on the current allocation.
+Against roughly 3.5 GB of total capacity after growing both nodes, the full platform
+plus GitOps and secrets fits with about 1 GB to spare, and adding observability to it
+still does not fit. Growing the nodes bought 911 MB; measuring observability honestly
+spent 450 MB of that on the same row. **The gap closed by roughly half and it did not
+close.**
 
 **Raising the overhead figure from 40 MB to 75 MB moved several of these from "fits" to
 "does not fit".** That is the second time a correction to this document has made the
@@ -491,14 +562,17 @@ improves when you measure it is not being measured.
 
 **Ways out, in order of preference:**
 
-1. **Grow the VMs again.** Measured 2026-09-11 with the lab running, the host still
-   had 3.22 GB spare against a stated safety rule of 1.5 GB. There is room for roughly
-   another 512 MB to 1 GB. Note that the desktop application used to run these sessions
-   accounts for about 3.6 GB of host memory on its own, so measurements taken during a
-   session are pessimistic.
+1. ~~**Grow the VMs again.**~~ **Used up 2026-09-15.** Both nodes went from 2048 MB to
+   2560 MB after the control plane restart. That was the last of the headroom: the host
+   now reports 1.38 GB available against a 1.5 GB rule, so this option is closed and the
+   rule is breached.
 2. **Run profiles one at a time**, which is what the profile mechanism is for and
-   which teaches the constraint honestly.
-3. **Buy RAM**, which removes the constraint and with it the exercise.
+   which teaches the constraint honestly. This is now the only option that costs
+   nothing, and the security profile is the first thing it applies to.
+3. **Buy RAM.** Previously listed last because it removes the constraint and with it
+   the exercise. **That reasoning no longer holds.** The constraint has now been taught
+   three times over, has cost one outage, and is limiting what can be built rather than
+   what can be learned. This is the honest recommendation as of 2026-09-15.
 
 **The host safety rule**, stated so it is not re-derived every time: leave at least
 1.5 GB available on the host with the virtual machines running. Below that Windows
@@ -543,6 +617,13 @@ Rules that follow from this section:
 6. Placement is checked as well as total. A profile that fits in aggregate but not on
    any single node does not fit.
 7. `lab-mode.ps1` runs before the lab starts. The host does not have room for both.
+8. **Headroom is checked immediately before a large install, not only when planning
+   one.** The transient cost of installing exceeds the steady-state cost of running, and
+   on a single control plane node there is nothing to absorb the difference. Added
+   2026-09-15 after the cost of learning this the other way.
+9. **Budget by pod, not by product.** Count what `kubectl get pods` shows after the
+   install, not what the product's name suggests. Grafana is three containers and the
+   monitoring stack is seven pods, of which three were never budgeted at all.
 
 ---
 

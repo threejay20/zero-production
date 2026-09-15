@@ -3,7 +3,7 @@
 Legend: `[ ]` not started, `[~]` in progress, `[x]` complete and demonstrated.
 A box is only ticked when I have **demonstrated** the skill, not when I have read about it.
 
-Last updated: 2026-09-13, end of Sprint 6.
+Last updated: 2026-09-15, end of Sprint 7.
 
 ## STARTUP
 ```
@@ -11,14 +11,14 @@ Last updated: 2026-09-13, end of Sprint 6.
 [x] Technical requirements
 [x] Non-functional requirements
 [~] Architecture                     homelab measured and corrected, AWS reference still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0014 written
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0015 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0014 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0015 written, 0002 to 0004 outstanding
                                      0010 supersedes the ingress decision in 0006
 ```
 
@@ -29,7 +29,7 @@ Last updated: 2026-09-13, end of Sprint 6.
 [x] Virtualization                   VMs, clones, snapshots, raw VT-x diagnosis and fix
 [x] Networking                       two adapters, static host-only, node name resolution, MetalLB layer 2
 [ ] Docker                           containerd runs under K3s, never driven directly
-[~] Storage                          LVM done, no PersistentVolumes yet
+[~] Storage                          LVM done, one PersistentVolume in use, no backups
 [~] DNS                              CoreDNS in cluster, /etc/hosts between nodes, no DNS server for clients
 [x] TLS                              private CA, cert-manager, valid chain in the browser, HTTP redirected
 [x] Firewall                         ufw on both nodes, cluster ports, forward policy verified
@@ -48,14 +48,14 @@ Last updated: 2026-09-13, end of Sprint 6.
 ```
 [~] Fundamentals              [~] Architecture           [~] Control plane
 [x] Worker nodes              [x] Pods                   [x] Deployments
-[x] ReplicaSets               [ ] StatefulSets           [x] DaemonSets
+[x] ReplicaSets               [~] StatefulSets           [x] DaemonSets
 [ ] Jobs                      [x] Services               [~] DNS
 [~] CNI                       [x] Ingress                [x] NetworkPolicies
-[ ] Storage                   [ ] PersistentVolumes      [ ] PersistentVolumeClaims
+[~] Storage                   [x] PersistentVolumes      [x] PersistentVolumeClaims
 [ ] CSI                       [ ] ConfigMaps             [x] Secrets
 [ ] RBAC                      [ ] ServiceAccounts        [~] Pod security
 [x] Helm                      [x] GitOps                 [x] Argo CD
-[ ] Monitoring                [ ] Logging                [ ] Tracing
+[x] Monitoring                [ ] Logging                [ ] Tracing
 [ ] HPA                       [ ] Scaling                [~] HA concepts
 [~] Troubleshooting           [ ] Disaster recovery      [ ] Security
 ```
@@ -77,16 +77,17 @@ Last updated: 2026-09-13, end of Sprint 6.
 
 ## OBSERVABILITY
 ```
-[ ] Prometheus                [ ] Grafana                [ ] Loki
-[ ] Alertmanager              [ ] OpenTelemetry          [ ] Tempo
-[ ] Dashboards                [ ] Alerts
+[x] Prometheus                [x] Grafana                [ ] Loki
+[~] Alertmanager              [ ] OpenTelemetry          [ ] Tempo
+[~] Dashboards                [ ] Alerts                 installed, no rules, nowhere to send
+[ ] Black-box probing         next piece of work, closes the 7 September gap
 ```
 
 ## OPERATIONS
 ```
 [ ] Backups                   [ ] Disaster recovery      [ ] RPO
-[ ] RTO                       [ ] Incident response      [ ] Postmortems
-[~] Runbooks                  [ ] Cost optimization      [~] Capacity planning
+[ ] RTO                       [x] Incident response      [x] Postmortems
+[~] Runbooks                  [ ] Cost optimization      [x] Capacity planning
 ```
 
 ## CAREER
@@ -118,6 +119,10 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | Pod security, partial | A LimitRange in four namespaces, with the before-and-after measured on the nodes: declared requests rose from 268Mi to 524Mi with no change in actual usage. Also demonstrated that admission rules are not retroactive, by applying the rule and watching seven containers keep their empty declarations until restarted |
 | GitOps, Argo CD | Installed trimmed to fit, reading a private repository through a read-only deploy key scoped to that one repository. Proven in three stages: adopted existing objects with no restarts, then reported `OutOfSync` after a hand-made `kubectl scale` while deliberately having no permission to act, then reverted the same change unaided once self-healing was enabled. Pruning left off on purpose |
 | Secrets | A 24-character password generated at random, never displayed, encrypted through a pipe so the plaintext never reached disk, committed, pushed, delivered by Argo CD, decrypted in-cluster and compared back against the original in memory. Also proven negatively: the same sealed file with only the namespace changed was refused with `no key could decrypt secret`, so the encryption is bound to name and namespace rather than labelled with them. `kubeseal` verified by checksum before being trusted with anything |
+| Monitoring, Prometheus, Grafana | kube-prometheus-stack 91.4.0 installed with four K3s-specific monitors disabled, because K3s runs those components inside one binary and leaving them enabled produces four permanently failing targets and a wall of false alerts on day one. Retention cut to 2 days at 60 second sampling against defaults of 10 days at 30 seconds. Grafana's admin password came from a sealed secret and was never displayed. **It found a real defect within five minutes**: `up == 0` reported node-exporter on zp-cp-1 unreachable because port 9100 was never opened in the firewall. ADR-0015 |
+| PersistentVolumes, PersistentVolumeClaims | A 4Gi claim on the `local-path` storage class, **proven real rather than assumed**: the Helm release was fully uninstalled and reinstalled, and the claim survived with its data, because a StatefulSet's `volumeClaimTemplates` are deliberately not deleted with it. The directory was then located on disk at `/var/lib/rancher/k3s/storage/pvc-587487ce-.../` and measured at 31 MB after forty minutes. Three properties of the storage class were read off `kubectl get storageclass` and accepted on purpose: `WaitForFirstConsumer` ties the data to one node forever, `Delete` means no recycle bin, and expansion is `false` so the size can never be increased |
+| Capacity planning | The budget predicted that core plus tls plus gitops plus observability would not fit, and it was right. The prediction was discounted because the failure was expected to look like a pod stuck in `Pending` and it arrived as a control plane restart instead. Six measured corrections now recorded, including one, the per-pod overhead factor, that was deliberately **not** revised on evidence known to be too noisy to support it |
+| Incident response, Postmortems | `docs/postmortems/2026-09-15-control-plane-restart.md`. Root-caused from evidence rather than guessed: two hypotheses were raised, a kernel out-of-memory kill and `systemd-oomd`, and both were eliminated by looking in about two minutes each. The real cause was found in the systemd journal. Written blameless, with a timeline, contributing factors ranked, what went badly including the capacity model that was ignored, and seven numbered actions of which two are done and five remain open |
 
 ## Corrections made
 
@@ -137,13 +142,18 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-13 | The budget compared full planned profile totals against current remaining headroom, which double-counts the platform components already running. The two questions are now separated: what can be added today, and what the full planned platform needs |
 | 2026-09-13 | A `.gitignore` exception written to allow encrypted secret files through opened the entire folder instead. `*secrets*` matched the directory name and never the filenames inside, so un-ignoring the directory un-ignored everything in it and the line meant to restrict that had no effect. Found by deliberately creating a plaintext file and testing, not by reading the rules. Nothing leaked |
 | 2026-09-13 | The node-level memory measurement has a noise floor near 50 MB. Adding a 10 MB component showed capacity apparently rising by 46 MB. Recorded so the per-pod overhead figure is not "refined" using measurements that cannot resolve it |
+| 2026-09-15 | Every capacity figure in this project measured what a component costs **while running**. Nothing measured what it costs **while arriving**. The monitoring install's burst of writes made the cluster database slow enough to restart the control plane, on a steady-state plan that was correct. Two rules added to the budget: check headroom immediately before a large install, and expect the transient cost to exceed the steady-state cost |
+| 2026-09-15 | Grafana was budgeted at 128 MB and measured at 381 MB, three times over and the worst estimate in the project so far. It runs three containers rather than one. Three of the seven monitoring pods had never been budgeted at all, because the estimate was a list of products and the cluster schedules pods. New rule: budget by pod, not by product |
+| 2026-09-15 | The firewall runbook was missing two rules that had already been added to the live nodes: MetalLB's memberlist on 7946, added 2026-09-10, and node-exporter on 9100, added today. Both were found only when something broke. The underlying pattern is now written down: anything running with `hostNetwork: true` bypasses the pod network and the machine's firewall applies to it, and **the symptom is never an error message** |
+| 2026-09-15 | The node-exporter firewall defect existed on both nodes and appeared on only one. zp-w-1 looked healthy purely because Prometheus happened to be scheduled there. Fixed on both, on the principle that a rule missing everywhere is not a fault of the node that revealed it |
+| 2026-09-15 | The host safety rule of 1.5 GB available is now **breached** at 1.38 GB, after both nodes were grown by 512 MB in response to the incident. Recorded in the budget as a breach rather than quietly adjusting the rule. Buying memory has moved from last resort to the honest recommendation, because the constraint has now been taught three times and has started costing outages rather than lessons |
 
 ## Current position
 
-**Sprint 3 complete. Phase 2, cluster foundations.**
+**Sprint 7 complete. Phase 2, cluster foundations.**
 
 Running: a two-node K3s v1.36.4+k3s1 cluster on zp-cp-1 (192.168.56.11) and
-zp-w-1 (192.168.56.12), both allocated 2048 MB, with embedded etcd and servicelb
+zp-w-1 (192.168.56.12), both now allocated 2560 MB, with embedded etcd and servicelb
 disabled. MetalLB v0.16.1 hands out 192.168.56.20 to .30 in layer 2 mode. Traefik
 v3.7.13 holds 192.168.56.21. cert-manager v1.21.1 runs a private certificate
 authority. `https://shiftpilot.lab` serves a two-replica nginx Deployment over a
@@ -157,9 +167,19 @@ Argo CD watches the `kubernetes` folder of this repository and puts back anythin
 drifts from it. Pruning is deliberately off. Secrets can now be encrypted on the
 workstation and committed, so a real password lives in this repository safely.
 
-**Next:** observability, which fits in the measured headroom and is the largest
-remaining gap in operating this cluster. There is currently no way to know the cluster
-is unwell except by looking at it.
+Prometheus and Grafana now record what the cluster is doing, at 60 second sampling
+kept for two days on a 4Gi volume that has been proven to survive the software that
+created it being uninstalled. **The cluster has a memory.** It found a firewall defect
+within five minutes of starting and caused an outage while being installed, both of
+which are written up.
+
+**Next:** black-box probing and alert rules, in that order. Everything installed so far
+watches components from inside the cluster and would have reported perfect health
+during the 7 September outage, when both web pods were `1/1 Running` and the site was
+completely unreachable. The acceptance test for the next piece of work is that running
+`fault-01` triggers an alert. After that, alert rules on node memory and on the K3s
+restart count, which are actions 3 and 4 of the postmortem and the difference between
+recording a problem and telling someone about it.
 
 **Known gaps, carried forward:**
 
@@ -222,3 +242,30 @@ is unwell except by looking at it.
 9. Unexplained: on 2026-09-10 zp-cp-1 reported 17 minutes of uptime roughly 90 seconds
    after being started. The save-and-restore theory was disproven. Recorded rather
    than resolved.
+22. **Nothing watches this cluster from the outside.** Everything Prometheus collects is
+    gathered from inside, so the 7 September fault, where both pods were healthy and the
+    site was unreachable, would still be invisible. Black-box probing closes this and is
+    the next piece of work. ADR-0015.
+23. **Alertmanager is installed, has no rules and has nowhere to send anything.**
+    Collected metrics nobody is watching are only marginally better than no metrics,
+    because they still need somebody to think to look. Postmortem actions 3 and 4.
+24. **The metrics volume cannot be expanded.** `local-path` reports
+    `allowVolumeExpansion: false`, so the 4Gi is permanent. At a measured 1.1 GB per day
+    with two day retention there is margin, but a change to the scrape interval or the
+    number of targets eats it quickly, and recovering means recreating the volume and
+    losing the history.
+25. **The metrics volume is tied to zp-w-1 forever.** `WaitForFirstConsumer` binds it to
+    the node the pod first landed on, the reclaim policy is `Delete`, and there is no
+    backup. Losing that node loses the data with no way to move it.
+26. **Grafana has no storage.** Dashboards drawn by hand in the interface are lost on
+    restart. Accepted on purpose, and the reason dashboards belong in git as code.
+27. **The host safety rule is breached**, at 1.38 GB available against a stated 1.5 GB.
+    The decision between buying memory and shrinking the lab is postmortem action 6 and
+    is open. This is now the constraint behind most of the others.
+28. **A Helm release stuck in `pending-install` has no runbook.** It happened on
+    2026-09-15, it refuses to install, upgrade or roll back, and the obvious next action
+    is the wrong one. Recovery was an uninstall and reinstall. Postmortem action 7.
+29. **Single control plane node.** ADR-0006 called it a quorum of one and warned it was
+    not high availability. On 2026-09-15 that warning became a 35 second outage from an
+    event that a real cluster handles as a failover. This is the clearest example in the
+    project of the difference between simulated and real high availability.

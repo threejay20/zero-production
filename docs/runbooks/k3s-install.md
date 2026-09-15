@@ -23,6 +23,9 @@ sudo ufw allow from 192.168.56.0/24 to any port 6443  proto tcp comment 'k3s api
 sudo ufw allow from 192.168.56.0/24 to any port 10250 proto tcp comment 'kubelet'
 sudo ufw allow from 192.168.56.0/24 to any port 8472  proto udp comment 'flannel vxlan'
 sudo ufw allow from 192.168.56.0/24 to any port 2379:2380 proto tcp comment 'etcd'
+sudo ufw allow from 192.168.56.0/24 to any port 7946  proto tcp comment 'metallb memberlist'
+sudo ufw allow from 192.168.56.0/24 to any port 7946  proto udp comment 'metallb memberlist'
+sudo ufw allow from 192.168.56.0/24 to any port 9100  proto tcp comment 'node-exporter metrics'
 sudo ufw allow from 10.42.0.0/16 comment 'pod network'
 sudo ufw allow from 10.43.0.0/16 comment 'service network'
 sudo ufw status numbered
@@ -34,9 +37,25 @@ sudo ufw status numbered
 | 10250/tcp | apiserver to kubelet | `kubectl logs`, `exec` and `top` all fail |
 | 8472/udp | node to node | The VXLAN overlay. Pods on different nodes cannot see each other |
 | 2379-2380/tcp | etcd clients and peers | etcd |
+| 7946/tcp and 7946/udp | MetalLB speaker to speaker | Added 2026-09-10. The speakers cannot agree which one answers for a load balancer address, so the address is announced by nobody or by both |
+| 9100/tcp | Prometheus to node-exporter | Added 2026-09-15. Machine metrics for that node are silently missing. Nothing errors |
 | 10.42/10.43 | pods to host services | Pods cannot reach the API or host-network services |
 
 Confirm `DEFAULT_FORWARD_POLICY="ACCEPT"` is already set from `node-build.md` step 9.
+
+**The pattern worth remembering.** Both of the last two rules were added after something
+was already broken, and both were found the hard way. Anything that runs with
+`hostNetwork: true` bypasses the pod network completely and listens directly on the
+machine, which means the machine's firewall applies to it. The default-deny firewall
+then blocks it, and **the symptom is never an error message** — it is a leader that never
+gets elected, or a number that is quietly zero. Check `hostNetwork` on every new
+component and open its ports on **both** nodes, not only the one that failed. zp-w-1
+appeared to work for node-exporter purely because Prometheus happened to be scheduled
+on the same machine.
+
+```bash
+kubectl get pods -A -o custom-columns='NS:.metadata.namespace,POD:.metadata.name,HOST:.spec.hostNetwork' | grep true
+```
 
 ## 2. Server, on zp-cp-1
 
