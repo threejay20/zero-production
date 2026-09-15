@@ -123,7 +123,8 @@ worse than a clean failure because the obvious next action is wrong.
 | 3 | Add an alert on node memory available, so pressure is visible before it causes a failure | **Outstanding.** Alertmanager is installed and has no rules |
 | 4 | Add an alert on K3s restart count | **Outstanding** |
 | 5 | Record in the budget that the transient cost of installing exceeds the steady-state cost, and check headroom before large installs | Done 2026-09-15 |
-| 6 | Host memory is now 1.38 GB against a 1.5 GB rule. Decide between buying memory and shrinking the lab | **Outstanding.** This is the constraint behind items 1 and 5 |
+| 6 | Host memory is now 1.38 GB against a 1.5 GB rule. Decide between buying memory and shrinking the lab | **Decided 2026-09-15: shrink the lab.** Buying memory is ruled out for the life of the project. Succeeding inside 16 GB is the story this work is meant to tell, and this incident is evidence for that position rather than against it. Superseded by action 8 |
+| 8 | Measure whether the 1.5 GB rule is real before moving anything on account of it. The figure was stated, never derived, and available memory is the wrong thing to watch: what stalls a machine is pages being read back from disk | **Outstanding.** `Get-Counter '\Memory\Available MBytes','\Memory\Pages Input/sec','\Paging File(_Total)\% Usage' -SampleInterval 5 -MaxSamples 12`, taken with the lab running and the desktop application open. Near zero throughout means the rule was too conservative and gets re-derived with a date on it |
 | 7 | Write a runbook for recovering a Helm release stuck in `pending-install` | **Outstanding** |
 
 ## Lessons

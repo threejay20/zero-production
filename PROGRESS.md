@@ -146,7 +146,9 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-15 | Grafana was budgeted at 128 MB and measured at 381 MB, three times over and the worst estimate in the project so far. It runs three containers rather than one. Three of the seven monitoring pods had never been budgeted at all, because the estimate was a list of products and the cluster schedules pods. New rule: budget by pod, not by product |
 | 2026-09-15 | The firewall runbook was missing two rules that had already been added to the live nodes: MetalLB's memberlist on 7946, added 2026-09-10, and node-exporter on 9100, added today. Both were found only when something broke. The underlying pattern is now written down: anything running with `hostNetwork: true` bypasses the pod network and the machine's firewall applies to it, and **the symptom is never an error message** |
 | 2026-09-15 | The node-exporter firewall defect existed on both nodes and appeared on only one. zp-w-1 looked healthy purely because Prometheus happened to be scheduled there. Fixed on both, on the principle that a rule missing everywhere is not a fault of the node that revealed it |
-| 2026-09-15 | The host safety rule of 1.5 GB available is now **breached** at 1.38 GB, after both nodes were grown by 512 MB in response to the incident. Recorded in the budget as a breach rather than quietly adjusting the rule. Buying memory has moved from last resort to the honest recommendation, because the constraint has now been taught three times and has started costing outages rather than lessons |
+| 2026-09-15 | The host safety rule of 1.5 GB available is now **breached** at 1.38 GB, after both nodes were grown by 512 MB in response to the incident. Recorded in the budget as a breach rather than quietly adjusting the rule |
+| 2026-09-15 | Buying memory was briefly recommended on the strength of the outage, and that recommendation was **wrong and has been withdrawn**. The reasoning was that the constraint had stopped teaching and started costing. The opposite is true: the incident produced a root cause found from evidence, two hypotheses eliminated by looking, and a postmortem with seven actions, none of which happens in a lab with enough memory. Building this platform inside 16 GB is now recorded as a project-level decision rather than a preference, so that a bad afternoon cannot quietly reopen it |
+| 2026-09-15 | **The host safety rule is itself an unmeasured number**, which rule 2 of the budget calls a defect. The 1.5 GB figure was stated and never derived, and available memory is the wrong thing to watch in any case: what stalls a machine is pages being read back from disk. It gets measured with `Get-Counter '\Memory\Pages Input/sec'` before any component is moved on account of it. Re-deriving a rule from evidence is allowed; moving one because it is inconvenient is not, and the difference is that one produces a number carrying a date |
 
 ## Current position
 
@@ -260,8 +262,14 @@ recording a problem and telling someone about it.
 26. **Grafana has no storage.** Dashboards drawn by hand in the interface are lost on
     restart. Accepted on purpose, and the reason dashboards belong in git as code.
 27. **The host safety rule is breached**, at 1.38 GB available against a stated 1.5 GB.
-    The decision between buying memory and shrinking the lab is postmortem action 6 and
-    is open. This is now the constraint behind most of the others.
+    Buying memory is ruled out for the life of the project, so the lab shrinks instead,
+    and the mechanism for shrinking it is the profile switch. **But the rule has never
+    been measured**, and available memory is the wrong thing to watch in the first
+    place. Postmortem action 8 measures it before anything is moved on account of it.
+30. **The profile switch is a document, not a mechanism.** The budget has said since
+    2026-09-07 that profiles are enabled and disabled by a documented command rather
+    than by hand-deleting namespaces. There is no such command. Now that shrinking the
+    lab is the only lever left, this is the thing that has to exist next.
 28. **A Helm release stuck in `pending-install` has no runbook.** It happened on
     2026-09-15, it refuses to install, upgrade or roll back, and the obvious next action
     is the wrong one. Recovery was an uninstall and reinstall. Postmortem action 7.

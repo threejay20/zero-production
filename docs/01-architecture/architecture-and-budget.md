@@ -243,10 +243,35 @@ a rule that moves whenever it is inconvenient is not a rule.
 
 It is breached because both nodes were grown by 512 MB each in response to the control
 plane restart, which was the right immediate fix and used memory the host did not really
-have. The decision that resolves it is item 6 of that postmortem and is still open: buy
-memory, or shrink the lab. Note that the desktop application used to run these sessions
-accounts for roughly 3.6 GB on its own, so the honest version of the question is whether
-the lab and these sessions need to run at the same time.
+have.
+
+**Buying memory has been ruled out for the life of this project.** See the ways out
+below. That leaves shrinking the lab, and the mechanism for shrinking it is the profile
+switch: run what is being worked on and stop what is not.
+
+**The rule itself is an unmeasured number, which is a defect by rule 2 of this section.**
+The 1.5 GB figure was stated, never derived, and has never been checked against this
+hardware. Available memory is also the wrong thing to watch: what actually hurts is
+**pages being read back from disk** because they were evicted from memory, since that is
+the part that stalls the machine. Before any component is moved on account of this rule,
+the rule gets measured, in the state the machine is actually used in, meaning the lab
+running and the desktop application open:
+
+```powershell
+Get-Counter '\Memory\Available MBytes','\Memory\Pages Input/sec','\Paging File(_Total)\% Usage' -SampleInterval 5 -MaxSamples 12
+```
+
+Sustained double-digit `Pages Input/sec` means the rule is real and the breach matters.
+Near zero across all twelve samples means 1.5 GB was too conservative, and the rule gets
+re-derived from that measurement and relabelled with its date.
+
+**Re-deriving a rule from evidence is allowed. Moving a rule because it is inconvenient
+is not.** The difference is that one of them produces a number carrying a date.
+
+Note also that the desktop application used to run these sessions accounts for roughly
+3.6 GB on its own. The lab and a mentoring session are therefore two different operating
+states with two different amounts of room, and one threshold covering both was always
+going to be wrong for one of them.
 
 **Two findings fall straight out of that table.**
 
@@ -569,10 +594,25 @@ improves when you measure it is not being measured.
 2. **Run profiles one at a time**, which is what the profile mechanism is for and
    which teaches the constraint honestly. This is now the only option that costs
    nothing, and the security profile is the first thing it applies to.
-3. **Buy RAM.** Previously listed last because it removes the constraint and with it
-   the exercise. **That reasoning no longer holds.** The constraint has now been taught
-   three times over, has cost one outage, and is limiting what can be built rather than
-   what can be learned. This is the honest recommendation as of 2026-09-15.
+3. ~~**Buy RAM.**~~ **Ruled out 2026-09-15, deliberately and for the life of this
+   project.**
+
+   This was briefly recommended on the strength of the control plane restart, reasoning
+   that the constraint had stopped teaching and started costing. **That reasoning was
+   wrong, and the outage is the evidence against it rather than for it.** The incident
+   produced a root cause found from evidence, two hypotheses eliminated by looking, and
+   a postmortem with seven actions. None of that exists in a lab with enough memory.
+
+   The decision stands: this platform is built inside 16 GB. "I made it fit and I can
+   tell you what every component costs" is a stronger claim than "I bought more", and it
+   is the claim this entire document exists to support. Recorded as a decision rather
+   than left as a preference, so the next uncomfortable afternoon does not quietly
+   reopen it.
+
+   **What would legitimately reopen it:** the constraint blocking a skill that cannot be
+   demonstrated any other way. Not being able to run two profiles at once is
+   inconvenience. Not being able to demonstrate a StatefulSet database at all would be
+   the other thing.
 
 **The host safety rule**, stated so it is not re-derived every time: leave at least
 1.5 GB available on the host with the virtual machines running. Below that Windows
