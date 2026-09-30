@@ -119,6 +119,31 @@ alertmanager:
 
       receiver: email
 
+      # WRITTEN OUT EXPLICITLY, AND HERE IS WHY.
+      #
+      # The first attempt at this config was rejected by the Operator on
+      # 2026-09-30 with: undefined receiver "null" used in route.
+      #
+      # Cause: Helm merges name-and-value settings but REPLACES lists. `route` is
+      # name-and-value, so the chart's own hidden sub-route ("send Watchdog to
+      # the receiver called null") survived the merge. `receivers` is a list, so
+      # our list replaced the chart's entirely and deleted the null receiver.
+      # A surviving route then pointed at a receiver that no longer existed.
+      #
+      # So this sub-route is declared here rather than inherited invisibly.
+      #
+      # Watchdog is deliberately sent to email rather than discarded. It fires
+      # forever by design, so its ARRIVAL proves the whole chain works and its
+      # ABSENCE means alerting has died. With repeat_interval at 24h that is one
+      # email a day, which is the price of a dead man's switch. The chart's
+      # default throws it away, which is why fifteen days of working rules
+      # produced nothing.
+      routes:
+        - receiver: email
+          matchers:
+            - alertname = "Watchdog"
+          continue: false
+
     receivers:
       - name: email
         email_configs:
@@ -126,6 +151,11 @@ alertmanager:
             # Also send a message when the problem clears, so an inbox with an
             # alert in it is not permanently ambiguous.
             send_resolved: true
+
+      # Kept defined even though nothing above uses it. The chart references it
+      # in places we do not control, and a receiver that exists and discards
+      # everything costs nothing. Deleting it is what broke the first attempt.
+      - name: "null"
 
 grafana:
   # Password comes from the sealed secret delivered by Argo CD, not from

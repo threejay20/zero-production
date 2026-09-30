@@ -11,14 +11,14 @@ Last updated: 2026-09-15, end of Sprint 7.
 [x] Technical requirements
 [x] Non-functional requirements
 [~] Architecture                     homelab measured and corrected, AWS reference still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0015 written
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0016 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0015 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0016 written, 0002 to 0004 outstanding
                                      0010 supersedes the ingress decision in 0006
 ```
 
@@ -78,9 +78,9 @@ Last updated: 2026-09-15, end of Sprint 7.
 ## OBSERVABILITY
 ```
 [x] Prometheus                [x] Grafana                [ ] Loki
-[~] Alertmanager              [ ] OpenTelemetry          [ ] Tempo
-[~] Dashboards                [ ] Alerts                 installed, no rules, nowhere to send
-[ ] Black-box probing         next piece of work, closes the 7 September gap
+[x] Alertmanager              [ ] OpenTelemetry          [ ] Tempo
+[~] Dashboards                [x] Alerts                 delivered by email, proven end to end
+[x] Black-box probing         fault-01 drives probe_success to 0 while pods stay Ready
 ```
 
 ## OPERATIONS
@@ -122,6 +122,9 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | Monitoring, Prometheus, Grafana | kube-prometheus-stack 91.4.0 installed with four K3s-specific monitors disabled, because K3s runs those components inside one binary and leaving them enabled produces four permanently failing targets and a wall of false alerts on day one. Retention cut to 2 days at 60 second sampling against defaults of 10 days at 30 seconds. Grafana's admin password came from a sealed secret and was never displayed. **It found a real defect within five minutes**: `up == 0` reported node-exporter on zp-cp-1 unreachable because port 9100 was never opened in the firewall. ADR-0015 |
 | PersistentVolumes, PersistentVolumeClaims | A 4Gi claim on the `local-path` storage class, **proven real rather than assumed**: the Helm release was fully uninstalled and reinstalled, and the claim survived with its data, because a StatefulSet's `volumeClaimTemplates` are deliberately not deleted with it. The directory was then located on disk at `/var/lib/rancher/k3s/storage/pvc-587487ce-.../` and measured at 31 MB after forty minutes. Three properties of the storage class were read off `kubectl get storageclass` and accepted on purpose: `WaitForFirstConsumer` ties the data to one node forever, `Delete` means no recycle bin, and expansion is `false` so the size can never be increased |
 | Capacity planning | The budget predicted that core plus tls plus gitops plus observability would not fit, and it was right. The prediction was discounted because the failure was expected to look like a pod stuck in `Pending` and it arrived as a control plane restart instead. Six measured corrections now recorded, including one, the per-pod overhead factor, that was deliberately **not** revised on evidence known to be too noisy to support it |
+| Black-box probing | blackbox-exporter loading `https://shiftpilot.lab` once a minute over the real request path, with full certificate validation against the lab's own authority. **Proven by contrast rather than asserted:** applying the deny-all NetworkPolicy from `fault-01` drove `probe_success` to 0 while `kubectl get pods` still reported `1/1 Running` and `Ready` for both copies. A second probe on plain HTTP stayed green throughout, correctly, because Traefik produces the redirect without ever contacting the application. ADR-0016 |
+| Alerts | Two rules written, one for the site being unreachable and one, using `absent()`, for the checker itself going quiet. Delivered by email through Gmail, with the password sealed, committed, decrypted in-cluster and read from a mounted file so it appears in no configuration. Proven end to end by `Watchdog` arriving, and then by `AlertmanagerFailedToSendAlerts` reporting that 47.72 percent of notifications had failed during the hour the password was empty. ADR-0016 |
+| Alertmanager | Thirty rule bundles had been evaluating correctly for fifteen days with every result discarded, because nothing had been given a destination. Watchdog is deliberately routed to the inbox rather than thrown away, so that its absence rather than its arrival is the signal |
 | Incident response, Postmortems | `docs/postmortems/2026-09-15-control-plane-restart.md`. Root-caused from evidence rather than guessed: two hypotheses were raised, a kernel out-of-memory kill and `systemd-oomd`, and both were eliminated by looking in about two minutes each. The real cause was found in the systemd journal. Written blameless, with a timeline, contributing factors ranked, what went badly including the capacity model that was ignored, and seven numbered actions of which two are done and five remain open |
 
 ## Corrections made
@@ -151,6 +154,11 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-15 | **The host safety rule is itself an unmeasured number**, which rule 2 of the budget calls a defect. The 1.5 GB figure was stated and never derived, and available memory is the wrong thing to watch in any case: what stalls a machine is pages being read back from disk. It gets measured before any component is moved on account of it. Re-deriving a rule from evidence is allowed; moving one because it is inconvenient is not, and the difference is that one produces a number carrying a date |
 | 2026-09-30 | **The host safety rule was never breached. The breach was a measurement artifact.** Measured settled, ten minutes after boot with the lab and the desktop application running: available memory mean **1569 MB** over 24 samples, hard page reads at a median of **0.6 per second**, and the paging file unchanged to the last decimal place for nineteen consecutive samples. Both alarming readings, 1.38 GB on 2026-09-15 and 1.12 GB earlier the same day, were taken while the system was still converging, one minutes after a resize and restart, the other during boot. The rule keeps its value and now carries a date. **Cost of the artifact: an argument, an emergency resize of both nodes, a postmortem action, and a project-level decision about buying hardware.** Third correction in this project for treating an unsettled reading as a fact |
 | 2026-09-30 | Two measurement rules added to the budget, both learned the expensive way. **Watch the right counter:** `\Memory\Page Reads/sec` counts disk reads servicing hard page faults, which is what makes a machine wait, while `\Memory\Pages Input/sec` also counts ordinary file reads and so cannot be interpreted. **Let the system settle and discard the first sample of any rate counter**, because `Get-Counter` computes its first rate against an internal baseline and routinely inflates it |
+| 2026-09-30 | **"Alertmanager has no rules" was stated for two sessions and never checked. It was wrong.** Thirty rule bundles had existed since 2026-09-15, evaluating correctly, with exactly one alert firing: `Watchdog`, which fires on purpose so that its absence proves alerting is dead. The real gap was that nothing had ever been given a destination, so fifteen days of correct evaluation went in the bin. The `AGE` column said 15d the whole time |
+| 2026-09-30 | **Helm merges some settings and replaces others**, and the difference broke the first Alertmanager configuration. Name-and-value settings merge with the chart's defaults, so a hidden sub-route sending `Watchdog` to a receiver called `null` survived. Lists are replaced outright, so our `receivers` list deleted that same `null` receiver. The result referenced a receiver that no longer existed. **`helm upgrade` reported `STATUS: deployed` both times**, which means "I applied what I understood", not "I did what you meant". The Operator rejecting the config and keeping the previous working one is the system behaving correctly |
+| 2026-09-30 | **A secret can exist and contain nothing.** The first sealed mail password encrypted an empty string, because the value was typed at the wrong prompt. `kubectl get secret` showed `DATA 1`, which only means one key exists and says nothing about whether it holds anything. Nothing warned until Alertmanager tried to log in and had nothing to send. Rule added: check the length of a value before sealing it |
+| 2026-09-30 | **A test that passes may have travelled the wrong path.** Checking that a pod could reach Gmail on port 587 in plain text proved nothing about what Alertmanager actually does, which is switch immediately to an encrypted connection. That switch was the exact step that had already been seen to hang on port 465. The same shape as the redirect probe staying green during an outage: **a check tells you the truth about the path it travels and nothing about any other path**, observed twice in one day in unrelated places |
+| 2026-09-30 | **The teaching in this project had drifted into dense, allusive prose that sounded expert and taught badly**, to the point where commands were being run without being understood. That is the copy-paste course the brief explicitly forbids. Corrected mid-session: every new idea now gets a plain-language explanation with a comparison before any command, and each piece of work ends with an explain-it-back in the user's own words |
 | 2026-09-30 | **A whole measurement method was invalidated, not just a number.** VirtualBox does not appear among the host's ten largest memory consumers, and all eight of its processes hold only 102 MB of working set between them, despite the two machines being allocated 5 GB. The memory is genuinely consumed, proven by difference twice over. Guest RAM is allocated and **locked by VirtualBox's kernel driver**, so it is accounted against the kernel and never appears in the supervising process. **Rule: audit host memory by difference, stopped versus running and settled both times, never by summing process working sets** — that method is blind to the largest consumer on the machine. A per-process sort is still the right tool for choosing which application to close, which is all `lab-mode.ps1` uses it for |
 
 ## Current position
@@ -178,13 +186,15 @@ created it being uninstalled. **The cluster has a memory.** It found a firewall 
 within five minutes of starting and caused an outage while being installed, both of
 which are written up.
 
-**Next:** black-box probing and alert rules, in that order. Everything installed so far
-watches components from inside the cluster and would have reported perfect health
-during the 7 September outage, when both web pods were `1/1 Running` and the site was
-completely unreachable. The acceptance test for the next piece of work is that running
-`fault-01` triggers an alert. After that, alert rules on node memory and on the K3s
-restart count, which are actions 3 and 4 of the postmortem and the difference between
-recording a problem and telling someone about it.
+A probe now loads the site once a minute the way a visitor does, and alerts arrive by
+email. **Both were proven rather than assumed:** breaking the site drove the probe to
+zero while every component still reported itself healthy, and the first alert to arrive
+was the monitoring reporting its own hour of failed deliveries.
+
+**Next:** one dashboard defined as code rather than clicked together, an alert on node
+memory to close the last open action from the September incident, and the first technical
+interview, which the project brief asks for after every major phase and which has never
+been run.
 
 **Known gaps, carried forward:**
 
@@ -247,13 +257,25 @@ recording a problem and telling someone about it.
 9. Unexplained: on 2026-09-10 zp-cp-1 reported 17 minutes of uptime roughly 90 seconds
    after being started. The save-and-restore theory was disproven. Recorded rather
    than resolved.
-22. **Nothing watches this cluster from the outside.** Everything Prometheus collects is
-    gathered from inside, so the 7 September fault, where both pods were healthy and the
-    site was unreachable, would still be invisible. Black-box probing closes this and is
-    the next piece of work. ADR-0015.
-23. **Alertmanager is installed, has no rules and has nowhere to send anything.**
-    Collected metrics nobody is watching are only marginally better than no metrics,
-    because they still need somebody to think to look. Postmortem actions 3 and 4.
+22. ~~**Nothing watches this cluster from the outside.**~~ **Partly closed 2026-09-30** by
+    ADR-0016. A probe now loads the site over the real request path once a minute and
+    would have caught the 7 September fault. **It still runs inside the cluster**, so it
+    shares fate with what it watches: if the cluster dies the probe dies with it and
+    reports nothing. The honest name for it is in-cluster path probing, not black-box
+    monitoring. A genuinely external probe needs somewhere outside the laptop to run.
+23. ~~**Alertmanager is installed, has no rules and has nowhere to send anything.**~~
+    **Closed 2026-09-30.** It had thirty rule bundles all along. It now emails. Two
+    smaller gaps replace it: see 32 and 33.
+32. **Email is the only alert channel and there is only one Alertmanager.** If the
+    internet is down, or Gmail refuses the login, or that single pod is gone, nothing is
+    delivered and nothing says so. The only protection is noticing that the daily
+    `Watchdog` email has stopped arriving, which requires a human to notice an absence.
+33. **The probe cannot detect a name resolution failure.** `shiftpilot.lab` does not
+    resolve inside the cluster, so the pod is handed the answer directly with
+    `hostAliases`. If name resolution breaks for real clients, the probe stays green.
+    Same underlying cause as gap 6, and the same fix: a DNS server for the lab.
+34. **Nothing alerts on node memory**, which is action 3 of the 2026-09-15 postmortem and
+    the last open item from that incident.
 24. **The metrics volume cannot be expanded.** `local-path` reports
     `allowVolumeExpansion: false`, so the 4Gi is permanent. At a measured 1.1 GB per day
     with two day retention there is margin, but a change to the scrape interval or the

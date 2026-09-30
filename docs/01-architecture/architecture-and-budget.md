@@ -535,9 +535,25 @@ measurement the first time the component runs.
 | Alertmanager | 1 | 37 MB | **Measured** 2026-09-15. Estimated at 60 MB |
 | Prometheus Operator | 1 | 20 MB | **Measured** 2026-09-15. Never separately budgeted |
 | node-exporter, DaemonSet, one per node | 2 | 32 MB | **Measured** 2026-09-15: 17 MB and 15 MB. Never separately budgeted |
-| Component subtotal | 7 | **885 MB** | Estimated at 740 MB including Loki |
-| Per-pod overhead, 7 x 75 MB | | 525 MB | |
-| **observability subtotal** | 7 | **~1.38 GB** | |
+| blackbox-exporter | 1 | 9 MB | **Measured** 2026-09-30. Estimated at 20 MB. It holds no data and does nothing between requests. See ADR-0016 |
+| Component subtotal | 8 | **962 MB** | Estimated at 740 MB including Loki |
+| Per-pod overhead, 8 x 75 MB | | 600 MB | |
+| **observability subtotal** | 8 | **~1.53 GB** | |
+
+**Re-measured 2026-09-30, and one figure moved for a reason worth recording.**
+
+| Component | 2026-09-15 | 2026-09-30 | Note |
+| --- | --- | --- | --- |
+| Prometheus | 356 MB | **437 MB** | **Grew 81 MB in fifteen days as stored data accumulated.** A metrics database is not a fixed cost: it gets more expensive the longer it runs, until retention starts discarding data as fast as it arrives |
+| Grafana | 381 MB | 391 MB | |
+| kube-state-metrics | 59 MB | 28 MB | Halved. Unexplained, and not chased |
+| Operator | 20 MB | 30 MB | |
+| Alertmanager | 37 MB | 38 MB | |
+| node-exporter, per node | 17 and 15 MB | 14 and 15 MB | |
+
+**The lesson from the Prometheus row: a component measured once has been measured once.**
+Every other figure in this document is a single reading taken shortly after installation,
+which is exactly when a data-storing component is at its cheapest.
 | Loki, single binary, filesystem, 2 day | 1 | 200 MB | **Not installed.** Logs are a separate decision and are not in the figure above |
 
 **Reasonable in aggregate, badly wrong in distribution.** The total came in 145 MB over
