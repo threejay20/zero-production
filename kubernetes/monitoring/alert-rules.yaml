@@ -1,0 +1,74 @@
+# Alert rules for the website itself.
+#
+# The monitoring stack already ships thirty rule bundles covering nodes, pods,
+# storage and the control plane. None of them know this website exists, because
+# no packaged rule set can. These two are ours.
+#
+# The label `release: kps` is load bearing. Prometheus only loads rule bundles
+# matching its ruleSelector, read off the live object on 2026-09-30 as
+# {"matchLabels":{"release":"kps"}}. With the wrong label this file exists, looks
+# fine, and is never evaluated.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: zp-website
+  namespace: monitoring
+  labels:
+    release: kps
+spec:
+  groups:
+    - name: zp-website
+      rules:
+        # RULE ONE: the site is unreachable.
+        #
+        # probe_success is 0 when blackbox-exporter tried to load the site and
+        # failed. Proven on 2026-09-30: blocking traffic to the web pods drove
+        # this to 0 while both pods still reported 1/1 Ready.
+        #
+        # "for: 2m" means it must stay broken for two minutes before anyone is
+        # told. A single failed check can be a pod restarting normally or a slow
+        # moment. Alerting on one failure produces emails that fix themselves,
+        # and a fortnight of those teaches you to ignore the inbox.
+        - alert: ZpSiteDown
+          expr: probe_success{job="probe/monitoring/zp-shiftpilot"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "shiftpilot.lab cannot be loaded"
+            description: >-
+              The check that loads https://shiftpilot.lab the way a visitor does
+              has been failing for 2 minutes. Note that the application pods may
+              still report themselves as healthy: that combination is exactly
+              what happened during the outage on 7 September 2026. Start at
+              Traefik and the Ingress rather than at the pods.
+
+        # RULE TWO: the thing that checks the site has stopped reporting.
+        #
+        # This is the rule people forget, and it is the reason rule one is not
+        # enough on its own.
+        #
+        # Rule one asks "is probe_success zero?". If blackbox-exporter dies there
+        # is no probe_success at all, so the question has no answer and rule one
+        # never fires. Silence looks identical to success.
+        #
+        # absent() is true precisely when the metric does not exist. So this
+        # watches for the watcher going quiet. Same idea as the built-in Watchdog
+        # alert, which fires forever so that its absence means alerting is broken.
+        #
+        # 5m rather than 2m because a normal restart of blackbox-exporter should
+        # not send an email.
+        - alert: ZpSiteProbeMissing
+          expr: absent(probe_success{job="probe/monitoring/zp-shiftpilot"})
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The website check has stopped reporting"
+            description: >-
+              No probe_success measurement has arrived for the shiftpilot.lab
+              check in 5 minutes. This does not mean the site is down. It means
+              nothing is watching it, so the site being down would now go
+              unnoticed. Check the blackbox-exporter pod in the monitoring
+              namespace, and check that the Probe object still carries the label
+              release=kps.
