@@ -117,7 +117,10 @@ alertmanager:
       # learn to ignore alerts.
       repeat_interval: 24h
 
-      receiver: email
+      # Anything not matched by a route below lands here. Routine by default,
+      # because most alerts are not emergencies and treating them all as urgent
+      # is how an inbox becomes something you stop opening.
+      receiver: email-routine
 
       # WRITTEN OUT EXPLICITLY, AND HERE IS WHY.
       #
@@ -138,18 +141,42 @@ alertmanager:
       # email a day, which is the price of a dead man's switch. The chart's
       # default throws it away, which is why fifteen days of working rules
       # produced nothing.
+      # ROUTES ARE CHECKED IN ORDER AND THE FIRST MATCH WINS.
+      # Choosing a destination based on what kind of alert it is, is the main
+      # job Alertmanager exists to do.
       routes:
-        - receiver: email
+        # The daily heartbeat is never urgent, so it is pinned to routine
+        # explicitly rather than relying on it having no severity label.
+        - receiver: email-routine
           matchers:
             - alertname = "Watchdog"
           continue: false
 
+        # Anything marked critical interrupts. Today that means the site being
+        # unreachable, and the site's checker going silent.
+        - receiver: email-critical
+          matchers:
+            - severity = "critical"
+          continue: false
+
     receivers:
-      - name: email
+      # Gmail ignores everything after a + when deciding where to deliver, so
+      # both of these arrive in the same mailbox. The address is preserved in
+      # the message, which gives Gmail's filters something exact to match on.
+      # Filtering on subject text would be fragile, because subjects change.
+
+      # Skips the inbox and sits in a folder, by a Gmail filter on this address.
+      - name: email-routine
         email_configs:
-          - to: justinjjohnson20@gmail.com
-            # Also send a message when the problem clears, so an inbox with an
+          - to: justinjjohnson20+zplab@gmail.com
+            # Also send a message when the problem clears, so a folder with an
             # alert in it is not permanently ambiguous.
+            send_resolved: true
+
+      # Stays in the inbox, because the entire point is that it interrupts.
+      - name: email-critical
+        email_configs:
+          - to: justinjjohnson20+zplab-critical@gmail.com
             send_resolved: true
 
       # Kept defined even though nothing above uses it. The chart references it
