@@ -146,9 +146,12 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-15 | Grafana was budgeted at 128 MB and measured at 381 MB, three times over and the worst estimate in the project so far. It runs three containers rather than one. Three of the seven monitoring pods had never been budgeted at all, because the estimate was a list of products and the cluster schedules pods. New rule: budget by pod, not by product |
 | 2026-09-15 | The firewall runbook was missing two rules that had already been added to the live nodes: MetalLB's memberlist on 7946, added 2026-09-10, and node-exporter on 9100, added today. Both were found only when something broke. The underlying pattern is now written down: anything running with `hostNetwork: true` bypasses the pod network and the machine's firewall applies to it, and **the symptom is never an error message** |
 | 2026-09-15 | The node-exporter firewall defect existed on both nodes and appeared on only one. zp-w-1 looked healthy purely because Prometheus happened to be scheduled there. Fixed on both, on the principle that a rule missing everywhere is not a fault of the node that revealed it |
-| 2026-09-15 | The host safety rule of 1.5 GB available is now **breached** at 1.38 GB, after both nodes were grown by 512 MB in response to the incident. Recorded in the budget as a breach rather than quietly adjusting the rule |
+| 2026-09-15 | The host safety rule of 1.5 GB available was recorded as **breached** at 1.38 GB, after both nodes were grown by 512 MB in response to the incident. Recorded in the budget as a breach rather than quietly adjusting the rule. **Overturned 2026-09-30, see below** |
 | 2026-09-15 | Buying memory was briefly recommended on the strength of the outage, and that recommendation was **wrong and has been withdrawn**. The reasoning was that the constraint had stopped teaching and started costing. The opposite is true: the incident produced a root cause found from evidence, two hypotheses eliminated by looking, and a postmortem with seven actions, none of which happens in a lab with enough memory. Building this platform inside 16 GB is now recorded as a project-level decision rather than a preference, so that a bad afternoon cannot quietly reopen it |
-| 2026-09-15 | **The host safety rule is itself an unmeasured number**, which rule 2 of the budget calls a defect. The 1.5 GB figure was stated and never derived, and available memory is the wrong thing to watch in any case: what stalls a machine is pages being read back from disk. It gets measured with `Get-Counter '\Memory\Pages Input/sec'` before any component is moved on account of it. Re-deriving a rule from evidence is allowed; moving one because it is inconvenient is not, and the difference is that one produces a number carrying a date |
+| 2026-09-15 | **The host safety rule is itself an unmeasured number**, which rule 2 of the budget calls a defect. The 1.5 GB figure was stated and never derived, and available memory is the wrong thing to watch in any case: what stalls a machine is pages being read back from disk. It gets measured before any component is moved on account of it. Re-deriving a rule from evidence is allowed; moving one because it is inconvenient is not, and the difference is that one produces a number carrying a date |
+| 2026-09-30 | **The host safety rule was never breached. The breach was a measurement artifact.** Measured settled, ten minutes after boot with the lab and the desktop application running: available memory mean **1569 MB** over 24 samples, hard page reads at a median of **0.6 per second**, and the paging file unchanged to the last decimal place for nineteen consecutive samples. Both alarming readings, 1.38 GB on 2026-09-15 and 1.12 GB earlier the same day, were taken while the system was still converging, one minutes after a resize and restart, the other during boot. The rule keeps its value and now carries a date. **Cost of the artifact: an argument, an emergency resize of both nodes, a postmortem action, and a project-level decision about buying hardware.** Third correction in this project for treating an unsettled reading as a fact |
+| 2026-09-30 | Two measurement rules added to the budget, both learned the expensive way. **Watch the right counter:** `\Memory\Page Reads/sec` counts disk reads servicing hard page faults, which is what makes a machine wait, while `\Memory\Pages Input/sec` also counts ordinary file reads and so cannot be interpreted. **Let the system settle and discard the first sample of any rate counter**, because `Get-Counter` computes its first rate against an internal baseline and routinely inflates it |
+| 2026-09-30 | **A whole measurement method was invalidated, not just a number.** VirtualBox does not appear among the host's ten largest memory consumers, and all eight of its processes hold only 102 MB of working set between them, despite the two machines being allocated 5 GB. The memory is genuinely consumed, proven by difference twice over. Guest RAM is allocated and **locked by VirtualBox's kernel driver**, so it is accounted against the kernel and never appears in the supervising process. **Rule: audit host memory by difference, stopped versus running and settled both times, never by summing process working sets** — that method is blind to the largest consumer on the machine. A per-process sort is still the right tool for choosing which application to close, which is all `lab-mode.ps1` uses it for |
 
 ## Current position
 
@@ -261,11 +264,18 @@ recording a problem and telling someone about it.
     backup. Losing that node loses the data with no way to move it.
 26. **Grafana has no storage.** Dashboards drawn by hand in the interface are lost on
     restart. Accepted on purpose, and the reason dashboards belong in git as code.
-27. **The host safety rule is breached**, at 1.38 GB available against a stated 1.5 GB.
-    Buying memory is ruled out for the life of the project, so the lab shrinks instead,
-    and the mechanism for shrinking it is the profile switch. **But the rule has never
-    been measured**, and available memory is the wrong thing to watch in the first
-    place. Postmortem action 8 measures it before anything is moved on account of it.
+27. ~~**The host safety rule is breached**, at 1.38 GB available against a stated
+    1.5 GB.~~ **Closed 2026-09-30.** It was never breached. Measured settled, the host sits
+    at 1.53 GB with hard page reads at a median of 0.6 per second and the paging file
+    static. Both alarming readings were taken while the system was still converging. The
+    rule keeps its value and now carries a date. What remains true is that there is no
+    headroom left to give, so the profile switch in gap 30 is still the lever.
+31. ~~**VirtualBox does not appear among the host's ten largest memory consumers**, despite
+    5 GB of guest allocation.~~ **Closed 2026-09-30.** All eight VirtualBox processes hold
+    102 MB between them. Guest memory is allocated and locked by VirtualBox's kernel
+    driver, so it is charged to the kernel rather than to `VBoxHeadless.exe`. The rule that
+    follows is in the budget: audit host memory by difference, never by summing process
+    working sets.
 30. **The profile switch is a document, not a mechanism.** The budget has said since
     2026-09-07 that profiles are enabled and disabled by a documented command rather
     than by hand-deleting namespaces. There is no such command. Now that shrinking the

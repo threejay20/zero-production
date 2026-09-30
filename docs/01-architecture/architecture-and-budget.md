@@ -231,47 +231,99 @@ open, and it varies by more than 4 GB. A single figure here was the original mis
 | Applications already closed, VMs not started | 7.25 GB | **Measured** 2026-09-09 |
 | **`lab-mode.ps1` releases** | **1.31 GB** | **Measured** 2026-09-10 |
 | With the lab running, before the nodes were grown | 3.46 GB | **Measured** 2026-09-15 |
-| With the lab running, after the nodes were grown | **1.38 GB** | **Measured** 2026-09-15 |
+| With the lab running, minutes after the nodes were grown | 1.38 GB | **Measured** 2026-09-15. **Not steady state.** Taken immediately after a resize and a cluster restart |
+| With the lab still booting | 1.12 GB | **Measured** 2026-09-30. **Not steady state.** Taken while both machines were starting |
+| **With the lab running, settled** | **1.53 GB** | **Measured** 2026-09-30. Mean 1569 MB over 24 samples across 2 minutes, range 1520 to 1605, ten minutes after boot with the desktop application open. **This is the figure to plan against** |
 | VM allocation as built | 3.5 GB | zp-cp-1 2048 MB, zp-w-1 1536 MB |
 | VM allocation from 2026-09-11 | 4.0 GB | Both nodes 2048 MB |
 | **VM allocation now** | **5.0 GB** | Both nodes 2560 MB, grown after the 2026-09-15 incident |
 
-**The host safety rule is currently breached.** The rule further down this document says
-leave at least 1.5 GB available on the host with the lab running. The measurement on
-2026-09-15 was **1.38 GB**. That is recorded here rather than quietly adjusted, because
-a rule that moves whenever it is inconvenient is not a rule.
+#### The host safety rule, measured 2026-09-30
 
-It is breached because both nodes were grown by 512 MB each in response to the control
-plane restart, which was the right immediate fix and used memory the host did not really
-have.
+**The rule was reported as breached for two weeks. It was not. The breach was a
+measurement artifact, and this is the correction.**
 
-**Buying memory has been ruled out for the life of this project.** See the ways out
-below. That leaves shrinking the lab, and the mechanism for shrinking it is the profile
-switch: run what is being worked on and stop what is not.
+The rule says leave at least 1.5 GB available on the host with the lab running. Two
+readings appeared to violate it, 1.38 GB on 2026-09-15 and 1.12 GB on 2026-09-30, and
+**both were taken while the system was still converging**: the first within minutes of a
+VM resize and cluster restart, the second while both machines were booting and filling
+their page caches. Neither described the state the machine actually runs in.
 
-**The rule itself is an unmeasured number, which is a defect by rule 2 of this section.**
-The 1.5 GB figure was stated, never derived, and has never been checked against this
-hardware. Available memory is also the wrong thing to watch: what actually hurts is
-**pages being read back from disk** because they were evicted from memory, since that is
-the part that stalls the machine. Before any component is moved on account of this rule,
-the rule gets measured, in the state the machine is actually used in, meaning the lab
-running and the desktop application open:
+Measured properly on 2026-09-30, ten minutes after boot, lab running, desktop application
+open:
 
-```powershell
-Get-Counter '\Memory\Available MBytes','\Memory\Pages Input/sec','\Paging File(_Total)\% Usage' -SampleInterval 5 -MaxSamples 12
+| Counter | Result over 24 samples across 2 minutes | Reading |
+| --- | --- | --- |
+| `\Memory\Available MBytes` | Mean **1569 MB**, range 1520 to 1605 | **1.53 GB, at or above the rule** |
+| `\Memory\Page Reads/sec` | Median **0.6**, mean 2.4, 20 of 24 below 2.5 | **Indistinguishable from idle** |
+| `\Paging File(_Total)\% Usage` | **12.7167952688117 unchanged for 19 consecutive samples**, and briefly falling | **Windows evicted nothing during the window** |
+
+Paging file: 9728 MB allocated, 1242 MB in use, which is the 12.77 percent above.
+`PeakUsage` of **3286 MB** is the one figure showing the machine has genuinely struggled,
+almost certainly during the 2026-09-15 incident.
+
+**The rule is therefore re-derived rather than moved, and it keeps its value: 1.5 GB, now
+with a date on it.** The settled figure sits just above the line, hard page reads are
+effectively zero, and the paging file is static. There is no evidence for relaxing the
+threshold and no need to breach it.
+
+**Two rules for measuring this, both learned the expensive way:**
+
+1. **Watch the right counter.** Available memory alone cannot tell a comfortable machine
+   from a thrashing one. `\Memory\Page Reads/sec` counts disk read operations issued to
+   service hard page faults, which is what actually makes the machine wait.
+   `\Memory\Pages Input/sec` is **not** a substitute: it also counts ordinary file-backed
+   reads, so a healthy machine produces a nonzero figure and the number cannot be
+   interpreted.
+2. **Let the system settle, and discard the first sample of any rate counter.**
+   `Get-Counter` computes its first rate against an internal baseline, so that value is
+   routinely inflated. Ten minutes of quiet before measuring, then ignore sample one.
+
+**What the artifact cost.** An argument, an emergency resize of both nodes, a postmortem
+action item, and a project-level decision about buying hardware, all driven by a number
+taken at the worst possible moment. The 16 GB decision stands on its own merits, but the
+urgency behind it was manufactured. **This is the third correction in this document for
+treating an unsettled reading as a fact**, after the 2026-09-11 cold-cache baseline and
+the `lab-mode.ps1` run that freed nothing because it had nothing to close.
+
+#### Guest memory is invisible to per-process accounting
+
+On 2026-09-30 the largest memory consumers on the host were `claude` at 1575 MB across 10
+processes, Windows services at 1558 MB across 93, and Chrome at 1335 MB across 17.
+**VirtualBox did not appear in the top ten**, despite the two machines being allocated 5 GB
+between them. Measured directly, all eight VirtualBox processes together hold **102 MB** of
+working set:
+
+```
+VBoxHeadless  x6    6, 8, 25, 26, 6, 8 MB working set
+VBoxSDS             13 MB
+VBoxSVC             10 MB
 ```
 
-Sustained double-digit `Pages Input/sec` means the rule is real and the breach matters.
-Near zero across all twelve samples means 1.5 GB was too conservative, and the rule gets
-re-derived from that measurement and relabelled with its date.
+**The memory is real. It is just not charged to those processes.** Two independent
+measurements prove it is being consumed: on 2026-09-30 the host had 5.63 GB available
+before the machines started and 1.53 GB settled with them running, a swing of about
+4.1 GB; on 2026-09-15 `Stop-LabMode` returned the host to 7.56 GB.
 
-**Re-deriving a rule from evidence is allowed. Moving a rule because it is inconvenient
-is not.** The difference is that one of them produces a number carrying a date.
+**Why.** A working set is the pageable memory Windows has assigned to a *process*. Guest
+RAM is not that. VirtualBox's kernel-mode driver allocates the guest's physical memory and
+**locks** it, because a guest operating system managing its own memory cannot have pages
+taken out from under it. Locked driver allocations are accounted against the kernel rather
+than against `VBoxHeadless.exe`, so the process visible in Task Manager is only the
+supervisor. The six `VBoxHeadless` entries are the two machines, at 25 and 26 MB, plus
+VirtualBox 7's hardened launcher stubs.
+
+**Rule: never audit host memory by summing process working sets.** The method cannot see
+the largest consumer on the machine. Measure by **difference** instead: available memory
+settled with the lab stopped, minus available memory settled with it running. The host
+allocation table above already uses that method and is correct. A process-by-process sort
+remains the right tool for deciding which *application* to close, which is all
+`lab-mode.ps1` uses it for, and it is the wrong tool for accounting.
 
 Note also that the desktop application used to run these sessions accounts for roughly
-3.6 GB on its own. The lab and a mentoring session are therefore two different operating
-states with two different amounts of room, and one threshold covering both was always
-going to be wrong for one of them.
+1.5 GB across ten processes as measured, against the 3.6 GB recorded earlier. The lab and
+a mentoring session are two different operating states, and the settled measurement above
+is the one that includes both.
 
 **Two findings fall straight out of that table.**
 
@@ -587,10 +639,11 @@ improves when you measure it is not being measured.
 
 **Ways out, in order of preference:**
 
-1. ~~**Grow the VMs again.**~~ **Used up 2026-09-15.** Both nodes went from 2048 MB to
-   2560 MB after the control plane restart. That was the last of the headroom: the host
-   now reports 1.38 GB available against a 1.5 GB rule, so this option is closed and the
-   rule is breached.
+1. ~~**Grow the VMs again.**~~ **Spent 2026-09-15.** Both nodes went from 2048 MB to
+   2560 MB after the control plane restart. The settled measurement on 2026-09-30 puts the
+   host at 1.53 GB against a 1.5 GB rule, so the rule is **not** breached, but there is
+   nothing left to give either. The option is closed because it is exhausted, not because
+   it was overdrawn.
 2. **Run profiles one at a time**, which is what the profile mechanism is for and
    which teaches the constraint honestly. This is now the only option that costs
    nothing, and the security profile is the first thing it applies to.
