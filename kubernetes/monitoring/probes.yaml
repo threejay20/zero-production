@@ -1,0 +1,75 @@
+# What to probe from outside the application, and how often.
+#
+# A Probe is the Prometheus Operator's object for exactly this job. Without it,
+# telling Prometheus to scrape blackbox-exporter means a page of relabelling
+# rules to move the target into a URL parameter and back out into a label. Here
+# the target is declared and the Operator generates the plumbing.
+#
+# The label `release: kps` is LOAD BEARING. Prometheus only adopts Probes
+# matching its probeSelector, read off the live object on 2026-09-30 as
+# {"matchLabels":{"release":"kps"}}. With the wrong label this object exists,
+# looks healthy, produces no metrics, and reports no error. Same failure shape as
+# a missing firewall rule: the symptom is a number that never arrives.
+#
+# Verify adoption rather than assuming it:
+#   Prometheus UI, Status then Targets, look for probe/monitoring/zp-shiftpilot
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: zp-shiftpilot
+  namespace: monitoring
+  labels:
+    release: kps
+spec:
+  # 60s matches the rest of the stack. Fast enough to notice an outage, slow
+  # enough not to add meaningful load or storage.
+  interval: 60s
+  scrapeTimeout: 10s
+
+  # Defined in helm/prometheus-blackbox-exporter/values.yaml. Requires HTTP 200
+  # and validates the certificate against the lab's own authority.
+  module: zp_https
+
+  prober:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+    scheme: http
+    path: /probe
+
+  targets:
+    staticConfig:
+      static:
+        - https://shiftpilot.lab
+      labels:
+        site: shiftpilot
+        tier: public
+---
+# Plain HTTP must be redirected, not served. This asserts the redirect itself by
+# refusing to follow it and requiring 301.
+#
+# 301 and not 308, which is what `permanent: true` actually produces in Traefik.
+# Measured 2026-09-11 after predicting 308 and being wrong. See ADR-0010.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: zp-shiftpilot-redirect
+  namespace: monitoring
+  labels:
+    release: kps
+spec:
+  # Five minutes. A redirect rule does not change on its own, so this is
+  # configuration drift detection rather than availability monitoring.
+  interval: 300s
+  scrapeTimeout: 10s
+  module: zp_http_redirect
+  prober:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+    scheme: http
+    path: /probe
+  targets:
+    staticConfig:
+      static:
+        - http://shiftpilot.lab
+      labels:
+        site: shiftpilot
+        check: http-redirect

@@ -1,0 +1,100 @@
+# prometheus-blackbox-exporter 11.19.1, blackbox_exporter v0.28.0. See ADR-0016.
+#
+# This is the first component that watches the platform from outside itself.
+# Everything else asks a component how it feels. This one makes a real request
+# and reports what happened.
+
+fullnameOverride: blackbox-exporter
+
+# The chart ships with `resources: {}`, and the monitoring namespace has no
+# LimitRange, so without this the pod declares nothing to the scheduler and
+# hides itself from capacity planning. Same defect as MetalLB and cert-manager.
+# See ADR-0009 and ADR-0012.
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 96Mi
+
+# Pinned to the worker, like the rest of the monitoring stack. zp-cp-1 carries
+# etcd and the API server before any workload lands on it.
+nodeSelector:
+  workload: general
+
+# Pods cannot resolve shiftpilot.lab. The name lives in /etc/hosts on the nodes
+# and on the workstation, and CoreDNS returns NXDOMAIN for it, proven on
+# 2026-09-30. This puts the same entry in the pod's own /etc/hosts, so the probe
+# can use the real name and get correct TLS server name and Host header for free.
+#
+# HONEST LIMIT: the probe resolves this name only because we supplied the answer.
+# It therefore cannot detect a name resolution failure affecting real clients.
+# The fix for that is a DNS server for the lab, which is gap 6.
+hostAliases:
+  - ip: 192.168.56.21
+    hostNames:
+      - shiftpilot.lab
+      - grafana.shiftpilot.lab
+
+# The lab's root certificate, so the probe validates the chain the way a browser
+# does instead of skipping verification. Skipping it would throw away the ability
+# to detect an expired or wrong certificate, which is the failure this setup is
+# most likely to produce: leaves last 90 days and the root has no rotation plan.
+#
+# The certificate is the PUBLIC half of the authority. Its whole purpose is to be
+# distributed to every client that needs to verify a signature, which is why it is
+# committed to git deliberately. The private key is the secret and stays in the
+# cluster. See ADR-0011.
+extraConfigmapMounts:
+  - name: zp-lab-ca
+    mountPath: /etc/ssl/zp/ca.crt
+    subPath: ca.crt
+    configMap: zp-lab-ca
+    readOnly: true
+    defaultMode: 420
+
+config:
+  modules:
+    # The real user path: HTTPS through MetalLB, Traefik, the Ingress, the
+    # Service and into the pod, with full certificate validation.
+    zp_https:
+      prober: http
+      timeout: 5s
+      http:
+        method: GET
+        valid_http_versions: ["HTTP/1.1", "HTTP/2.0"]
+        valid_status_codes: [200]
+        follow_redirects: true
+        preferred_ip_protocol: ip4
+        tls_config:
+          ca_file: /etc/ssl/zp/ca.crt
+
+    # Plain HTTP, which Traefik is configured to redirect. Expects 301 and does
+    # NOT follow it, so this asserts the redirect itself rather than the
+    # destination. 301 and not 308, measured on 2026-09-11. See ADR-0010.
+    zp_http_redirect:
+      prober: http
+      timeout: 5s
+      http:
+        method: GET
+        valid_status_codes: [301]
+        follow_redirects: false
+        preferred_ip_protocol: ip4
+
+serviceMonitor:
+  # Scrape blackbox-exporter's own metrics so that a dead prober is visible.
+  #
+  # This is not optional decoration. An alert written as `probe_success == 0`
+  # does NOT fire when the metric is absent, and a prober that has died produces
+  # no probe_success at all. Without this, the failure of the thing that detects
+  # failures is itself silent.
+  selfMonitor:
+    enabled: true
+    interval: 60s
+    labels:
+      release: kps
+
+  # No ServiceMonitors generated per target. Targets are declared as Probe
+  # objects in kubernetes/monitoring/, so they are delivered by Argo CD and
+  # live in git rather than in Helm values.
+  enabled: false

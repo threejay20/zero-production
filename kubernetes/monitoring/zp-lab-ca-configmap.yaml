@@ -1,0 +1,50 @@
+# The lab's root certificate, so blackbox-exporter can validate the chain that
+# Traefik presents instead of skipping verification.
+#
+# THIS IS COMMITTED ON PURPOSE AND IT IS SAFE.
+#
+# A certificate authority has two halves. The private key signs, and whoever
+# holds it can mint a certificate for any name at all, so it never leaves the
+# cluster and never goes in git. This is the other half: a public key, a name,
+# and a signature. All it can do is let someone CHECK a signature. Its entire
+# reason to exist is to be handed to every client that needs to verify, which is
+# why this same file is installed in the Windows trust store on the workstation
+# and why every public certificate authority publishes its roots openly.
+#
+# The care that matters is not refusing to commit it. It is checking WHICH half
+# you extracted, because both live in the secret zp-lab-root-ca one character
+# apart: tls.crt is this, tls.key is the one that must never appear here. Every
+# PEM file says what it is on its first line, so read that line before the file
+# moves anywhere.
+#
+# Source:  kubectl get secret zp-lab-root-ca -n cert-manager -o jsonpath='{.data.tls\.crt}'
+# Verified 2026-09-30:
+#   subject = issuer = O=Kavira Technologies, CN=Kavira Lab Root CA  (self-signed root)
+#   Basic Constraints: critical, CA:TRUE
+#   Validity: Sep 10 2026 to Sep 9 2031
+#   ECDSA P-256
+#
+# When the root is rotated, which has no plan yet and is gap 12, this file has to
+# be replaced at the same time or every probe fails certificate validation while
+# the site is perfectly healthy.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zp-lab-ca
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: zero-production
+data:
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIBujCCAWCgAwIBAgIUCbvQB64jgwSxagkA3xHSC7wJh34wCgYIKoZIzj0EAwIw
+    OzEcMBoGA1UEChMTS2F2aXJhIFRlY2hub2xvZ2llczEbMBkGA1UEAxMSS2F2aXJh
+    IExhYiBSb290IENBMB4XDTI2MDkxMDIzMzYwNloXDTMxMDkwOTIzMzYwNlowOzEc
+    MBoGA1UEChMTS2F2aXJhIFRlY2hub2xvZ2llczEbMBkGA1UEAxMSS2F2aXJhIExh
+    YiBSb290IENBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcnRl+qYAR9TdOPhP
+    o7w5ysrxS/rA3pjDX/O/+c1RjrBDtl5tqvZsLf8hOeNQw7INESQYnyUEyPLyd5IP
+    PEvyj6NCMEAwDgYDVR0PAQH/BAQDAgKkMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0O
+    BBYEFEFc9sgi54MpO8a/hcgTOisl+/QFMAoGCCqGSM49BAMCA0gAMEUCIAhwzNzf
+    limo8XpGnm3z78ArFMKyNbkfmu8kGPleCIkVAiEAp+FEle7AsluR7tC1Uv+1ghQG
+    bXTLxLpcXPgwjRykfhA=
+    -----END CERTIFICATE-----
