@@ -195,12 +195,47 @@ grafana:
   nodeSelector:
     workload: general
 
+  # RAISED 2026-10-26 after Grafana was OOMKilled five times in one morning.
+  #
+  # The old values were requests 96Mi, limit 256Mi. Both were wrong, and they
+  # had been wrong since the day they were written.
+  #
+  # THE LIMIT was below the measured usage. Grafana was measured at 381Mi on
+  # 2026-09-15 and 421Mi on 2026-10-26, in the same file that capped it at
+  # 256Mi. It survived for six weeks only because nobody opened the interface:
+  # idle Grafana stays under the line, and browsing dashboards does not. The
+  # first real use of the tool killed it within nine minutes.
+  #
+  # Note this was never the machine running short. zp-w-1 had ~650MB free the
+  # whole time. OOMKilled means a container crossed a ceiling WE set, which is
+  # the opposite problem to a node under pressure and has the opposite fix.
+  #
+  # THE REQUEST was a lie to the scheduler, which is worse. Grafana declared it
+  # needed 96Mi while using around 350Mi, so roughly 250Mi of this node was
+  # invisible to scheduling decisions. That is precisely the defect ADR-0009
+  # and ADR-0012 exist to prevent, sitting undetected in our own values file.
+  #
+  # New numbers: request 256Mi, honest enough for the scheduler to plan with.
+  # Limit 512Mi, which is measured usage plus room for the interface being
+  # used, rather than a number chosen to look tidy.
   resources:
     requests:
       cpu: 20m
-      memory: 96Mi
-    limits:
       memory: 256Mi
+    limits:
+      memory: 512Mi
+
+  # The two sidecars that load dashboards and datasources have never declared
+  # anything either. They are small, roughly 30 to 50Mi each, but "small and
+  # undeclared" is how the seven containers in ADR-0012 hid 256MB from the
+  # scheduler. Declared here so they are visible.
+  sidecar:
+    resources:
+      requests:
+        cpu: 5m
+        memory: 48Mi
+      limits:
+        memory: 128Mi
 
   # No disk. Dashboards that ship with the chart are recreated on every
   # start; anything drawn by hand in the interface is lost on restart. That
