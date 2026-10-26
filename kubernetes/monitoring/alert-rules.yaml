@@ -123,3 +123,129 @@ spec:
               This does not mean Grafana is down. It means nothing is watching
               it. Check the blackbox-exporter pod and that the Probe object
               still carries the label release=kps.
+
+    # =========================================================================
+    # The platform underneath, rather than the website on top.
+    #
+    # Added 2026-10-26. These are actions 3 and 4 of the 2026-09-15 postmortem,
+    # the last two open items from that incident, closed six weeks late.
+    # =========================================================================
+    - name: zp-platform
+      rules:
+        # RULE FIVE: a machine is running low on memory.
+        #
+        # The number nobody was watching on 15 September 2026. The postmortem
+        # says it plainly: "zp-cp-1 had been running close to its limit for
+        # days. There was no alert, no graph, and no threshold."
+        #
+        # WHAT THIS WILL AND WILL NOT DO.
+        #
+        # It will NOT prevent a repeat of that outage. That was a burst lasting
+        # seconds, and a rule that waits fifteen minutes cannot catch something
+        # that takes thirty. What it does is warn about the slow drift that puts
+        # a machine within range of a burst in the first place.
+        #
+        # WHERE 20% COMES FROM.
+        #
+        # Measured 2026-10-26 with everything running and nothing heavy
+        # happening: zp-w-1 at 31.7% available, zp-cp-1 at 28.8%. So normal is
+        # roughly 29 to 32 percent, and 20 percent is meaningfully below that
+        # rather than a round number somebody liked.
+        #
+        # It is also grounded in history. During the September install zp-w-1
+        # fell to 18 percent, so this would have fired that day, and more
+        # usefully on the days before it.
+        #
+        # 15m rather than 2m because the target is creep, not spikes.
+        - alert: ZpNodeMemoryLow
+          expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 < 20
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.instance }} is low on memory"
+            description: >-
+              Less than 20 percent of memory has been available on this node for
+              15 minutes. Normal for this cluster is 29 to 32 percent, measured
+              2026-10-26. This is the condition that preceded the control plane
+              restart on 15 September 2026. Check `kubectl top pods -A
+              --containers` for what grew, and remember that a container near
+              its own limit is a different problem from a node near its own.
+
+        # RULE SIX: a machine is nearly out of memory.
+        #
+        # 10 percent is roughly 250MB on these nodes, below anything this
+        # cluster has ever shown including mid-incident. At that point Kubernetes
+        # starts evicting pods to save the machine.
+        #
+        # 5m rather than 15m because by then it is not a trend, it is an
+        # emergency. Critical, so it reaches the inbox rather than the folder.
+        - alert: ZpNodeMemoryCritical
+          expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 < 10
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.instance }} is nearly out of memory"
+            description: >-
+              Less than 10 percent of memory available for 5 minutes. Kubernetes
+              will begin evicting pods from this node to protect it. Something
+              needs to be stopped or moved now.
+
+        # RULE SEVEN: the control plane restarted.
+        #
+        # process_start_time_seconds is the moment the API server process began,
+        # as a timestamp. It is a constant while the process runs and jumps when
+        # it restarts. Nothing else makes it move, which is what makes it a
+        # clean signal.
+        #
+        # On 15 September 2026 the control plane restarted and the only sign was
+        # a command failing. This is the thing that would have said so.
+        #
+        # KNOWN FALSE POSITIVE, STATED RATHER THAN HIDDEN.
+        #
+        # Starting the lab restarts the API server. Prometheus keeps its history
+        # on disk, so if the lab is stopped and started again within the hour,
+        # the window holds both the old timestamp and the new one and this fires
+        # for no good reason. Left overnight, the window is clean.
+        #
+        # That is why this is a warning rather than critical. In a cluster that
+        # runs continuously it would be critical. In one that goes to bed every
+        # night, the signal cannot tell the difference, and an alert that cries
+        # wolf on a normal morning is worse than no alert.
+        - alert: ZpControlPlaneRestarted
+          expr: changes(process_start_time_seconds{job="apiserver"}[1h]) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The Kubernetes control plane restarted"
+            description: >-
+              The API server process on {{ $labels.instance }} has started again
+              within the last hour. If you started the lab recently, this is
+              that, and it will clear. If you did not, something restarted K3s
+              and `journalctl -u k3s` on zp-cp-1 will say why. On 15 September
+              2026 the cause was a lease renewal missed while etcd was slow
+              under a burst of writes.
+
+        # RULE EIGHT: the control plane is restarting repeatedly.
+        #
+        # More than one restart in an hour cannot be explained by starting the
+        # lab, which only happens once. So this is unambiguous and goes to the
+        # inbox.
+        #
+        # Same shape as the Grafana lesson from 2026-10-26: one restart is
+        # usually a bedtime, repeated restarts is a failure.
+        - alert: ZpControlPlaneFlapping
+          expr: changes(process_start_time_seconds{job="apiserver"}[1h]) > 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The Kubernetes control plane is restarting repeatedly"
+            description: >-
+              The API server has restarted more than once in the last hour,
+              which starting the lab cannot explain. The cluster is unstable.
+              Check `journalctl -u k3s -n 100` on zp-cp-1, and check memory on
+              that node: on 15 September 2026 the cause was etcd being too slow
+              under memory pressure to renew its leadership record in time.
