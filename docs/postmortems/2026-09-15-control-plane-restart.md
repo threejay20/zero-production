@@ -120,13 +120,23 @@ worse than a clean failure because the obvious next action is wrong.
 | --- | --- | --- |
 | 1 | Grow both nodes to 2560 MB | Done 2026-09-15 |
 | 2 | Open port 9100 for node-exporter on both nodes | Done 2026-09-15, unrelated defect found by the new monitoring |
-| 3 | Add an alert on node memory available, so pressure is visible before it causes a failure | **Outstanding.** Alertmanager is installed and has no rules |
-| 4 | Add an alert on K3s restart count | **Outstanding** |
+| 3 | Add an alert on node memory available, so pressure is visible before it causes a failure | **Done 2026-10-26, six weeks late.** `ZpNodeMemoryLow` at 20% for 15m, `ZpNodeMemoryCritical` at 10% for 5m. Thresholds measured, not invented: normal for this cluster is 29 to 32 percent, and zp-w-1 fell to 18 percent during the install that caused this incident. **It would not have prevented this outage**, which took seconds, but it would have fired on the days beforehand |
+| 4 | Add an alert on K3s restart count | **Done 2026-10-26.** `ZpControlPlaneRestarted` and `ZpControlPlaneFlapping`, watching `process_start_time_seconds{job="apiserver"}`, which stays still while the process runs and jumps when it restarts. The first is a warning because starting the lab also makes it jump and the signal cannot tell the difference; the second needs two restarts in an hour, which starting the lab cannot produce, so it interrupts |
 | 5 | Record in the budget that the transient cost of installing exceeds the steady-state cost, and check headroom before large installs | Done 2026-09-15 |
 | 6 | Host memory is now 1.38 GB against a 1.5 GB rule. Decide between buying memory and shrinking the lab | **Decided 2026-09-15: shrink the lab.** Buying memory is ruled out for the life of the project. Succeeding inside 16 GB is the story this work is meant to tell, and this incident is evidence for that position rather than against it. Superseded by action 8 |
 | 7 | Write a runbook for recovering a Helm release stuck in `pending-install` | **Outstanding** |
 | 8 | Measure whether the 1.5 GB rule is real before moving anything on account of it. The figure was stated, never derived, and available memory is the wrong thing to watch: what stalls a machine is pages being read back from disk | **Done 2026-09-30, and it overturned the conclusion.** Settled, the host sits at **1.53 GB**, hard page reads at a median of **0.6 per second**, and the paging file unchanged for nineteen consecutive samples. **The rule was never breached.** Both alarming readings, 1.38 GB here and 1.12 GB on 2026-09-30, were taken while the system was still converging. The rule keeps its value of 1.5 GB and now carries a date |
 | 9 | Explain why VirtualBox does not appear among the host's ten largest memory consumers despite 5 GB of guest allocation | **Done 2026-09-30.** All eight VirtualBox processes hold 102 MB of working set between them. Guest RAM is allocated and **locked by VirtualBox's kernel driver**, so it is accounted against the kernel rather than against `VBoxHeadless.exe`. The memory is genuinely consumed, proven twice by difference: 5.63 GB available before start against 1.53 GB settled after, and 7.56 GB after `Stop-LabMode`. **Rule added to the budget: never audit host memory by summing process working sets, measure by difference** |
+
+## Closed out 2026-10-26
+
+Every action from this incident is now done. Items 3 and 4 took six weeks, and in the
+meantime a second memory incident happened for a different reason, which is written up in
+`2026-10-26-grafana-oomkilled.md`.
+
+**That delay is the finding.** The analysis was correct on the day, the actions were the
+right ones, and two of them sat unstarted while the cluster ran without the warnings they
+describe. **A postmortem with open actions is a record of what you meant to do.**
 
 ## Lessons
 

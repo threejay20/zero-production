@@ -249,3 +249,87 @@ spec:
               Check `journalctl -u k3s -n 100` on zp-cp-1, and check memory on
               that node: on 15 September 2026 the cause was etcd being too slow
               under memory pressure to renew its leadership record in time.
+
+        # RULE NINE: a container is approaching its own memory ceiling.
+        #
+        # THE ALERT THAT WOULD HAVE WARNED US ON 2026-10-26 AND DID NOT EXIST.
+        #
+        # That morning Grafana was killed five times for crossing a 256Mi limit.
+        # The machine had 650MB spare throughout, so every node-level alert
+        # stayed correctly silent. The only thing that eventually spoke was a
+        # packaged rule about a pod restarting repeatedly, which only fires
+        # AFTER the container is already dying.
+        #
+        # There was a warning before the kill and nothing was asking for it.
+        #
+        # HOW THE EXPRESSION WORKS.
+        #
+        # container_memory_working_set_bytes is what a container is using.
+        # kube_pod_container_resource_limits is the ceiling we gave it. Dividing
+        # one by the other gives the share of its own allowance it is consuming.
+        # `on(namespace,pod,container)` is how Prometheus is told that rows from
+        # two different metrics describe the same thing.
+        #
+        # WHERE 75% COMES FROM.
+        #
+        # Measured across all 25 limited containers on 2026-10-26: the highest
+        # was Prometheus at 47%, then the Grafana sidecars at 41 and 45. Normal
+        # for this cluster is comfortably under 50, so 75 is clear of it.
+        #
+        # WHAT IT CANNOT DO, STATED HONESTLY.
+        #
+        # For a slow leak this gives days of warning. For a fast climb it gives
+        # minutes: Grafana went from 59% to 97% in about nine minutes, so even
+        # this rule would have been tight. Minutes beats nothing, and the
+        # critical rule below is what actually catches that shape.
+        #
+        # AND WHAT IT CANNOT SEE AT ALL.
+        #
+        # Containers with no limit are absent from this entirely, because a
+        # container without a ceiling cannot be near one. That is two kube-system
+        # components, left unlimited deliberately per ADR-0012. Worth knowing
+        # that the decision carries this consequence.
+        - alert: ZpContainerNearMemoryLimit
+          expr: >-
+            100 * container_memory_working_set_bytes{container!=""}
+            / on(namespace,pod,container)
+            kube_pod_container_resource_limits{resource="memory"} > 75
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.container }} is near its memory limit"
+            description: >-
+              Container {{ $labels.container }} in pod {{ $labels.pod }} has been
+              above 75 percent of its own memory limit for 5 minutes. This is not
+              the machine running short: check the node separately. If this keeps
+              climbing the container will be killed and restarted, which is what
+              happened to Grafana on 2026-10-26. Either the limit is set below
+              what the software actually needs, or the software is leaking. The
+              fix is different in each case, so find out which before raising a
+              number.
+
+        # RULE TEN: a container is about to be killed.
+        #
+        # 90% for 2 minutes. This is the one that would have caught the Grafana
+        # failure in time, because that climb crossed 90% shortly before the kill
+        # and a two minute wait would still have beaten it.
+        #
+        # Critical, so it reaches the inbox. A container about to die takes a
+        # service with it.
+        - alert: ZpContainerMemoryLimitImminent
+          expr: >-
+            100 * container_memory_working_set_bytes{container!=""}
+            / on(namespace,pod,container)
+            kube_pod_container_resource_limits{resource="memory"} > 90
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.container }} is about to be killed for memory"
+            description: >-
+              Container {{ $labels.container }} in pod {{ $labels.pod }} is above
+              90 percent of its memory limit. Linux will kill it the moment it
+              crosses, with exit code 137, and Kubernetes will restart it into
+              the same ceiling. Expect a repeating cycle until the limit or the
+              software changes.

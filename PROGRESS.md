@@ -79,7 +79,7 @@ Last updated: 2026-09-15, end of Sprint 7.
 ```
 [x] Prometheus                [x] Grafana                [ ] Loki
 [x] Alertmanager              [ ] OpenTelemetry          [ ] Tempo
-[~] Dashboards                [x] Alerts                 delivered by email, proven end to end
+[x] Dashboards                [x] Alerts                 written as code, delivered by Argo CD
 [x] Black-box probing         fault-01 drives probe_success to 0 while pods stay Ready
 ```
 
@@ -159,6 +159,8 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-30 | **A secret can exist and contain nothing.** The first sealed mail password encrypted an empty string, because the value was typed at the wrong prompt. `kubectl get secret` showed `DATA 1`, which only means one key exists and says nothing about whether it holds anything. Nothing warned until Alertmanager tried to log in and had nothing to send. Rule added: check the length of a value before sealing it |
 | 2026-09-30 | **A test that passes may have travelled the wrong path.** Checking that a pod could reach Gmail on port 587 in plain text proved nothing about what Alertmanager actually does, which is switch immediately to an encrypted connection. That switch was the exact step that had already been seen to hang on port 465. The same shape as the redirect probe staying green during an outage: **a check tells you the truth about the path it travels and nothing about any other path**, observed twice in one day in unrelated places |
 | 2026-09-30 | **The teaching in this project had drifted into dense, allusive prose that sounded expert and taught badly**, to the point where commands were being run without being understood. That is the copy-paste course the brief explicitly forbids. Corrected mid-session: every new idea now gets a plain-language explanation with a comparison before any command, and each piece of work ends with an explain-it-back in the user's own words |
+| 2026-10-26 | **Nothing warned before a container was killed, only after.** Every alert in the cluster watched machines, and the machine had 650MB spare while Grafana died at 97 percent of its own ceiling. The one rule that eventually spoke, about a pod restarting repeatedly, fires after the container is already dying. Two rules added watching each container against its own limit, at 75 and 90 percent. **A container near its ceiling and a node near its ceiling are different problems with different fixes**, and this project had alerts for only one of them |
+| 2026-10-26 | **Every action from the 2026-09-15 postmortem is now closed, six weeks late.** Two of them, the node memory alert and the control plane restart alert, sat unstarted the entire time while the cluster ran without the warnings they describe. A second memory incident happened in the gap, for a different reason. **A postmortem with open actions is a record of what you meant to do** |
 | 2026-10-26 | **A limit was set below a measurement recorded in the same file on the same day, and sat there for six weeks.** Grafana was capped at 256Mi while ADR-0015 recorded it at 381Mi. On 2026-10-26 it was killed five times in seventy minutes, every nine minutes, the moment somebody actually opened the interface. **It was never the machine running short:** zp-w-1 had 650MB spare throughout. `OOMKilled` means a container crossed a ceiling we set, which is the opposite problem to node pressure and has the opposite fix. Limit raised to 512Mi, request corrected from 96Mi to 256Mi. See `docs/postmortems/2026-10-26-grafana-oomkilled.md` |
 | 2026-10-26 | **Idle is not a test.** Every Grafana measurement in this project was taken while nobody was logged in, and the configuration survived six weeks of nothing happening before failing within nine minutes of real use. New rule in the budget: measure anything with an interface while somebody is using it |
 | 2026-10-26 | **One pod was hiding 256 MB from the scheduler**, the same figure ADR-0012 found across seven containers in September, in a values file written after that ADR. Grafana's two sidecar containers had declared no resources at all since installation, so the pod claimed to need 96Mi while using around 350Mi. Now declared, taking the pod's honest total to 352Mi |
@@ -279,8 +281,20 @@ been run.
     resolve inside the cluster, so the pod is handed the answer directly with
     `hostAliases`. If name resolution breaks for real clients, the probe stays green.
     Same underlying cause as gap 6, and the same fix: a DNS server for the lab.
-34. **Nothing alerts on node memory**, which is action 3 of the 2026-09-15 postmortem and
-    the last open item from that incident.
+34. ~~**Nothing alerts on node memory.**~~ **Closed 2026-10-26, six weeks late.** Four
+    rules added: node memory low and critical, control plane restarted and flapping.
+    Every action from the 2026-09-15 postmortem is now done. The delay is itself the
+    finding: the analysis was right on the day and two actions sat unstarted while the
+    cluster ran without the warnings they describe.
+38. ~~**Nothing warns before a container hits its own limit.**~~ **Closed 2026-10-26**,
+    the day it mattered. Warning at 75 percent of a container's own ceiling, critical at
+    90. Node-level alerts cannot see this: on 2026-10-26 the machine had 650MB spare
+    while Grafana was being killed at 97 percent of its own limit. **A container near its
+    ceiling and a node near its ceiling are different problems with different fixes.**
+39. **Containers with no limit are invisible to the container-limit alerts**, because a
+    container without a ceiling cannot be near one. That is `local-path-provisioner` and
+    `metrics-server`, left unlimited deliberately in ADR-0012. The decision stands; the
+    consequence is now written down.
 35. **No limit in this repository except Grafana's has been checked against measured
     usage.** Grafana's was 256Mi against a measured 381Mi for six weeks and nobody
     noticed until it started dying. The others may be fine. Nobody has looked. Action 6
