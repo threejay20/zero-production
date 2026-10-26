@@ -159,6 +159,11 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-30 | **A secret can exist and contain nothing.** The first sealed mail password encrypted an empty string, because the value was typed at the wrong prompt. `kubectl get secret` showed `DATA 1`, which only means one key exists and says nothing about whether it holds anything. Nothing warned until Alertmanager tried to log in and had nothing to send. Rule added: check the length of a value before sealing it |
 | 2026-09-30 | **A test that passes may have travelled the wrong path.** Checking that a pod could reach Gmail on port 587 in plain text proved nothing about what Alertmanager actually does, which is switch immediately to an encrypted connection. That switch was the exact step that had already been seen to hang on port 465. The same shape as the redirect probe staying green during an outage: **a check tells you the truth about the path it travels and nothing about any other path**, observed twice in one day in unrelated places |
 | 2026-09-30 | **The teaching in this project had drifted into dense, allusive prose that sounded expert and taught badly**, to the point where commands were being run without being understood. That is the copy-paste course the brief explicitly forbids. Corrected mid-session: every new idea now gets a plain-language explanation with a comparison before any command, and each piece of work ends with an explain-it-back in the user's own words |
+| 2026-10-26 | **A limit was set below a measurement recorded in the same file on the same day, and sat there for six weeks.** Grafana was capped at 256Mi while ADR-0015 recorded it at 381Mi. On 2026-10-26 it was killed five times in seventy minutes, every nine minutes, the moment somebody actually opened the interface. **It was never the machine running short:** zp-w-1 had 650MB spare throughout. `OOMKilled` means a container crossed a ceiling we set, which is the opposite problem to node pressure and has the opposite fix. Limit raised to 512Mi, request corrected from 96Mi to 256Mi. See `docs/postmortems/2026-10-26-grafana-oomkilled.md` |
+| 2026-10-26 | **Idle is not a test.** Every Grafana measurement in this project was taken while nobody was logged in, and the configuration survived six weeks of nothing happening before failing within nine minutes of real use. New rule in the budget: measure anything with an interface while somebody is using it |
+| 2026-10-26 | **One pod was hiding 256 MB from the scheduler**, the same figure ADR-0012 found across seven containers in September, in a values file written after that ADR. Grafana's two sidecar containers had declared no resources at all since installation, so the pod claimed to need 96Mi while using around 350Mi. Now declared, taking the pod's honest total to 352Mi |
+| 2026-10-26 | **The alerting worked and nobody saw it.** A packaged rule caught Grafana crash-looping, marked it routine rather than urgent, and filed it correctly into the `ZP Lab` folder. The severity was right and is unchanged. **The failure was that nothing probed Grafana the way the website is probed**, so the alert described a symptom rather than the thing anyone cared about, and that **a folder nobody opens is a bin with extra steps**. Detection came from a human opening a browser. Fixed by adding a Grafana probe and putting currently-firing alerts at the top of the dashboard |
+| 2026-10-26 | The Helm repository cache in `%TEMP%` was deleted by Windows again and broke `helm upgrade` **in the middle of the incident**. This was found and written down on 2026-09-30 as belonging in the rebuild runbook, and the runbook was not written. Cost a minute here; during a real rebuild it would cost considerably more. Gap 16, now with a worked example |
 | 2026-09-30 | **A whole measurement method was invalidated, not just a number.** VirtualBox does not appear among the host's ten largest memory consumers, and all eight of its processes hold only 102 MB of working set between them, despite the two machines being allocated 5 GB. The memory is genuinely consumed, proven by difference twice over. Guest RAM is allocated and **locked by VirtualBox's kernel driver**, so it is accounted against the kernel and never appears in the supervising process. **Rule: audit host memory by difference, stopped versus running and settled both times, never by summing process working sets** — that method is blind to the largest consumer on the machine. A per-process sort is still the right tool for choosing which application to close, which is all `lab-mode.ps1` uses it for |
 
 ## Current position
@@ -276,6 +281,19 @@ been run.
     Same underlying cause as gap 6, and the same fix: a DNS server for the lab.
 34. **Nothing alerts on node memory**, which is action 3 of the 2026-09-15 postmortem and
     the last open item from that incident.
+35. **No limit in this repository except Grafana's has been checked against measured
+    usage.** Grafana's was 256Mi against a measured 381Mi for six weeks and nobody
+    noticed until it started dying. The others may be fine. Nobody has looked. Action 6
+    of the 2026-10-26 postmortem.
+36. **There is no habit attached to the routine alerts folder.** The routing is correct
+    and a correct message sat in it unread while the service it described was down.
+    Currently-firing alerts now appear at the top of the platform health dashboard, which
+    helps only when the dashboard is opened, and which lives inside Grafana so it is
+    unavailable exactly when Grafana is the thing that broke. Action 8 of the 2026-10-26
+    postmortem.
+37. **Detection still depends on a person looking.** Every failure found in this project
+    so far was found by a human opening something, including the one where the alerting
+    fired correctly. That is the gap between having monitoring and being monitored.
 24. **The metrics volume cannot be expanded.** `local-path` reports
     `allowVolumeExpansion: false`, so the 4Gi is permanent. At a measured 1.1 GB per day
     with two day retention there is margin, but a change to the scrape interval or the

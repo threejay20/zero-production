@@ -554,6 +554,53 @@ measurement the first time the component runs.
 **The lesson from the Prometheus row: a component measured once has been measured once.**
 Every other figure in this document is a single reading taken shortly after installation,
 which is exactly when a data-storing component is at its cheapest.
+
+#### Grafana, re-measured under actual use, 2026-10-26
+
+**Every reading before this one was taken while nobody was using Grafana**, and that
+turned out to matter more than any of them.
+
+| Reading | Grafana pod | Taken while |
+| --- | --- | --- |
+| Estimated | 128 MB | Nothing running |
+| 2026-09-15 | 381 MB | Installed, idle, nobody logged in |
+| 2026-09-30 | 391 MB | Idle |
+| 2026-10-26 | **421 MB** | **Someone logged in and browsing** |
+
+The limit in `helm/kube-prometheus-stack/values.yaml` was **256Mi**, written into the same
+file on the same day the 381 MB measurement was recorded in ADR-0015. **The measurement
+was taken and never carried into the configuration beside it.**
+
+On 2026-10-26 that cost 70 minutes of Grafana being killed every nine minutes. It survived
+six weeks only because the interface was never opened. See
+`docs/postmortems/2026-10-26-grafana-oomkilled.md`.
+
+**Corrected figures:**
+
+| Container | Request was | Request now | Limit was | Limit now |
+| --- | --- | --- | --- | --- |
+| grafana | 96Mi | **256Mi** | 256Mi | **512Mi** |
+| grafana-sc-dashboard | none | **48Mi** | none | **128Mi** |
+| grafana-sc-datasources | none | **48Mi** | none | **128Mi** |
+| **Pod total declared** | **96Mi** | **352Mi** | | |
+
+**That pod was hiding 256 MB from the scheduler**, which is the same figure ADR-0012 found
+across seven containers in September, concentrated in one pod, in a file written after
+that ADR.
+
+**Two rules follow, and they are about method rather than numbers:**
+
+1. **Measure under use, not at rest.** A component measured while idle has been measured
+   doing nothing. For anything with an interface, the number that matters is the one taken
+   while somebody is using it.
+2. **A measurement and a limit in the same repository get reconciled the moment the
+   measurement is taken.** Recording the correct figure in a decision record while leaving
+   the wrong figure in the configuration is worse than not measuring at all, because it
+   looks like diligence.
+
+**Outstanding:** every other limit in this repository is still a number nobody has checked
+against measured usage. Grafana may not be the only one. That is action 6 of the 2026-10-26
+postmortem.
 | Loki, single binary, filesystem, 2 day | 1 | 200 MB | **Not installed.** Logs are a separate decision and are not in the figure above |
 
 **Reasonable in aggregate, badly wrong in distribution.** The total came in 145 MB over
