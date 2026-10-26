@@ -215,27 +215,54 @@ grafana:
   # invisible to scheduling decisions. That is precisely the defect ADR-0009
   # and ADR-0012 exist to prevent, sitting undetected in our own values file.
   #
-  # New numbers: request 256Mi, honest enough for the scheduler to plan with.
-  # Limit 512Mi, which is measured usage plus room for the interface being
-  # used, rather than a number chosen to look tidy.
+  # RAISED AGAIN, SAME DAY, BECAUSE THE FIRST FIX REPEATED THE ORIGINAL MISTAKE.
+  #
+  # The first correction set 256Mi request and 512Mi limit, sized from a pod
+  # total of 421Mi measured AT REST. Under actual use, with somebody logged in
+  # and browsing, the grafana container alone reached 496Mi within the hour:
+  # 97% of the ceiling that was supposed to be generous.
+  #
+  # The postmortem written that same morning lists "idle is not a test" as one
+  # of its lessons. The fix attached to that postmortem was sized from an idle
+  # reading. Recorded here rather than quietly corrected, because the pattern is
+  # more instructive than the number.
+  #
+  # Sized from observed use this time, not from rest:
+  #   idle               ~350Mi
+  #   in use, measured    496Mi
+  #   request  448Mi, close to real working use so the scheduler plans honestly
+  #   limit   1024Mi, roughly double observed peak
+  #
+  # A limit well above real usage does not waste memory, because a limit is a
+  # ceiling rather than a reservation. It only costs the early warning of a
+  # runaway. Given this container has now been under-provisioned twice in one
+  # day, that trade is worth making.
+  #
+  # WATCH FOR A LEAK. 496Mi is high for Grafana. If it keeps climbing while
+  # nobody is using it, this is not sizing, it is a leak, and the answer is a
+  # restart schedule or fewer dashboards rather than a bigger number.
   resources:
     requests:
       cpu: 20m
-      memory: 256Mi
+      memory: 448Mi
     limits:
-      memory: 512Mi
+      memory: 1Gi
 
   # The two sidecars that load dashboards and datasources have never declared
   # anything either. They are small, roughly 30 to 50Mi each, but "small and
   # undeclared" is how the seven containers in ADR-0012 hid 256MB from the
   # scheduler. Declared here so they are visible.
+  # Measured at 71Mi and 73Mi under use on 2026-10-26, against the 48Mi request
+  # guessed earlier the same day. The ceilings were fine at 56% used; the
+  # requests were understated by half. Same error as the main container, smaller
+  # scale, found by the same sweep.
   sidecar:
     resources:
       requests:
         cpu: 5m
-        memory: 48Mi
+        memory: 80Mi
       limits:
-        memory: 128Mi
+        memory: 192Mi
 
   # No disk. Dashboards that ship with the chart are recreated on every
   # start; anything drawn by hand in the interface is lost on restart. That

@@ -565,7 +565,9 @@ turned out to matter more than any of them.
 | Estimated | 128 MB | Nothing running |
 | 2026-09-15 | 381 MB | Installed, idle, nobody logged in |
 | 2026-09-30 | 391 MB | Idle |
-| 2026-10-26 | **421 MB** | **Someone logged in and browsing** |
+| 2026-10-26, pod total | 421 MB | Someone logged in and browsing |
+| 2026-10-26, grafana container alone, after use | **496 MB** | **97% of the 512Mi ceiling set earlier the same day** |
+| 2026-10-26, grafana container alone, freshly started | 303 MB | Nobody logged in yet |
 
 The limit in `helm/kube-prometheus-stack/values.yaml` was **256Mi**, written into the same
 file on the same day the 381 MB measurement was recorded in ADR-0015. **The measurement
@@ -577,12 +579,21 @@ six weeks only because the interface was never opened. See
 
 **Corrected figures:**
 
-| Container | Request was | Request now | Limit was | Limit now |
-| --- | --- | --- | --- | --- |
-| grafana | 96Mi | **256Mi** | 256Mi | **512Mi** |
-| grafana-sc-dashboard | none | **48Mi** | none | **128Mi** |
-| grafana-sc-datasources | none | **48Mi** | none | **128Mi** |
-| **Pod total declared** | **96Mi** | **352Mi** | | |
+| Container | Request was | First fix | **Request now** | Limit was | First fix | **Limit now** |
+| --- | --- | --- | --- | --- | --- | --- |
+| grafana | 96Mi | 256Mi | **448Mi** | 256Mi | 512Mi | **1Gi** |
+| grafana-sc-dashboard | none | 48Mi | **80Mi** | none | 128Mi | **192Mi** |
+| grafana-sc-datasources | none | 48Mi | **80Mi** | none | 128Mi | **192Mi** |
+| **Pod total declared** | **96Mi** | 352Mi | **608Mi** | | | |
+
+**There are two fixes in that table, on the same day, for the same reason.** The first
+was sized from a pod total of 421Mi measured at rest, and put the container at 97% of its
+new ceiling within the hour of real use. The second was sized from 496Mi observed under
+use, with the ceiling set to roughly double it.
+
+**A generous limit costs no memory**, because a limit is a ceiling rather than a
+reservation. It costs only the early warning of a runaway, which is the cheaper of the two
+mistakes available here.
 
 **That pod was hiding 256 MB from the scheduler**, which is the same figure ADR-0012 found
 across seven containers in September, concentrated in one pod, in a file written after

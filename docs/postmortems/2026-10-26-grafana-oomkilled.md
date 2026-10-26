@@ -139,16 +139,32 @@ a real rebuild it would cost considerably more.
 
 **Detection came from a human opening a browser.** Everything else worked.
 
+**The first fix repeated the mistake it was fixing.** The limit was raised to 512Mi,
+sized from a pod total of 421Mi measured at rest. Under actual use the grafana container
+alone reached **496Mi within the hour**, 97% of the supposedly generous new ceiling. This
+postmortem already listed "idle is not a test" among its lessons when that sizing was
+done.
+
+It was caught by the limits sweep that this incident prompted, not by anything noticing.
+Corrected the same day to a 448Mi request and a 1Gi limit, sized from observed use.
+
+Two smaller things fell out of the same sweep. The sidecar requests were set to 48Mi and
+measured at 71 and 73, understated by half. And the sweep disproved its own hypothesis:
+Argo CD was predicted to be the next likely problem, on the grounds that it has an
+interface that gets used and had only ever been measured at rest. It is at 29% of its
+limit and entirely fine.
+
 ## Action items
 
 | # | Action | Status |
 | --- | --- | --- |
-| 1 | Raise Grafana's limit to 512Mi and its request to 256Mi | Done 2026-10-26 |
-| 2 | Declare resources for the two Grafana sidecars, which had none | Done 2026-10-26 |
+| 1 | Raise Grafana's limit and request | **Done twice 2026-10-26.** First to 256Mi/512Mi, sized from an idle reading, which put it at 97% under use within the hour. Then to 448Mi/1Gi, sized from observed use |
+| 2 | Declare resources for the two Grafana sidecars, which had none | **Done twice 2026-10-26.** 48Mi/128Mi guessed, then 80Mi/192Mi after measuring 71 and 73 |
 | 3 | Add a probe for Grafana, targeting `/api/health` rather than the front page, which answers 302 | Done 2026-10-26 |
 | 4 | Add alert rules for Grafana being unreachable and for its check going silent, both `warning` | Done 2026-10-26 |
 | 5 | Put currently-firing alerts at the top of the platform health dashboard, so the quiet folder is not the only route | Done 2026-10-26 |
-| 6 | **Check every other limit in the repository against measured usage.** Grafana may not be the only one. `kubectl get pods -A -o custom-columns` against `kubectl top pods -A` | **Outstanding** |
+| 6 | **Check every other limit in the repository against measured usage.** Grafana may not be the only one | **Done 2026-10-26.** Grafana at 97%, sidecar requests understated by half, everything else under 30% of its ceiling. The two kube-system components with no limit are deliberate, per ADR-0012 |
+| 9 | **Decide whether Grafana is leaking.** It started at 303Mi and reached 496Mi after browsing, without coming back down. Normal caching and a slow leak look identical over one morning | **Outstanding.** Check `kubectl top pods -n monitoring --containers` after the lab has been idle a while. Back near 350Mi is normal. Still near 500, or climbing past 600 untouched, is a leak, and the answer is a restart schedule or fewer dashboards rather than a bigger ceiling |
 | 7 | Write the rebuild runbook, including `helm repo add` and `helm repo update` as prerequisites | **Outstanding.** Gap 16, now with a worked example |
 | 8 | Decide what actually makes the `ZP Lab` folder get opened, or accept that routine alerts are read after the fact | **Outstanding** |
 
@@ -174,3 +190,14 @@ that Kubernetes cannot see when deciding where things fit.
 not fail. The habit around it did not exist. Fixing that is not a matter of
 making alerts louder, which is how inboxes get ignored, but of putting what is
 wrong somewhere a person already goes.
+
+**Writing a lesson down does not install it.** This document listed "idle is not
+a test" among its lessons, and the fix written alongside it was sized from an
+idle reading, within the hour, by the person writing the lesson. The sweep
+caught it; nothing else would have. **A lesson only takes effect at the point
+where a number is chosen**, which means the useful output of a postmortem is a
+check somebody runs, not a sentence somebody agrees with.
+
+**A ceiling should be sized from the peak you have seen, not the average.** Both
+wrong numbers were defensible against the reading in front of them. Neither
+reading was taken while the thing was working hard.
