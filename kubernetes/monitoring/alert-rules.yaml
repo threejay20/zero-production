@@ -72,3 +72,54 @@ spec:
               unnoticed. Check the blackbox-exporter pod in the monitoring
               namespace, and check that the Probe object still carries the label
               release=kps.
+
+        # RULE THREE: Grafana cannot be opened.
+        #
+        # Added 2026-10-26, the morning Grafana was killed every nine minutes
+        # for exceeding a memory ceiling we had set too low ourselves.
+        #
+        # WARNING, NOT CRITICAL, AND THAT IS DELIBERATE.
+        #
+        # Grafana is a tool one person uses, not something customers depend on.
+        # A tool being down is a job for the morning, not a reason to wake
+        # anybody. Marking everything urgent is how an inbox becomes something
+        # you stop opening, and this project already has a folder nobody looked
+        # in to prove the point.
+        #
+        # So this files itself quietly alongside the heartbeat. The thing that
+        # makes it useful is the alerts panel on the platform health dashboard,
+        # not an interruption.
+        #
+        # 10m rather than 2m: Grafana restarting normally after a settings
+        # change should never produce an email.
+        - alert: ZpGrafanaDown
+          expr: probe_success{job="probe/monitoring/zp-grafana"} == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Grafana cannot be opened"
+            description: >-
+              The check that loads Grafana's own health address has been failing
+              for 10 minutes, so the dashboards are not reachable. On 2026-10-26
+              the cause was Grafana being killed for crossing its memory limit,
+              which shows as OOMKilled under Last State in `kubectl describe pod`.
+              Check that first. Note the irony that the dashboard which would
+              answer this fastest lives inside Grafana.
+
+        # RULE FOUR: the Grafana check itself has gone quiet.
+        #
+        # Same reasoning as rule two. A rule asking whether a number is zero
+        # cannot fire when the number does not exist at all.
+        - alert: ZpGrafanaProbeMissing
+          expr: absent(probe_success{job="probe/monitoring/zp-grafana"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The Grafana check has stopped reporting"
+            description: >-
+              No measurement has arrived for the Grafana check in 15 minutes.
+              This does not mean Grafana is down. It means nothing is watching
+              it. Check the blackbox-exporter pod and that the Probe object
+              still carries the label release=kps.

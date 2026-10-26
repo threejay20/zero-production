@@ -52,7 +52,7 @@ data:
       ],
       "timezone": "browser",
       "schemaVersion": 39,
-      "version": 1,
+      "version": 2,
       "refresh": "1m",
       "time": {
         "from": "now-6h",
@@ -75,6 +75,94 @@ data:
       },
       "panels": [
         {
+          "id": 0,
+          "type": "table",
+          "title": "Alerts firing right now",
+          "description": "Put at the top on purpose, on 2026-10-26. The alerting works and routes correctly, and on that morning a correct message about Grafana crash-looping went quietly into its folder, which nobody opened, so the first anyone knew was a broken web page. A folder you never open is a bin with extra steps. This panel is the habit. Watchdog always being here is not a fault: it fires forever by design, so its absence is the thing to notice.",
+          "gridPos": {
+            "h": 6,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "ALERTS{alertstate=\"firing\"}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                }
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "showHeader": true,
+            "sortBy": [
+              {
+                "desc": true,
+                "displayName": "severity"
+              }
+            ]
+          },
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "Value": true,
+                  "alertstate": true,
+                  "prometheus": true,
+                  "endpoint": true,
+                  "service": true,
+                  "job": true,
+                  "container": true,
+                  "uid": true,
+                  "instance": true,
+                  "tier": true,
+                  "site": true,
+                  "check": true,
+                  "integration": true,
+                  "reason": true
+                },
+                "renameByName": {}
+              }
+            }
+          ]
+        },
+        {
           "id": 1,
           "type": "stat",
           "title": "Site reachable",
@@ -83,7 +171,7 @@ data:
             "h": 5,
             "w": 6,
             "x": 0,
-            "y": 0
+            "y": 6
           },
           "datasource": {
             "type": "prometheus",
@@ -162,7 +250,7 @@ data:
             "h": 5,
             "w": 6,
             "x": 6,
-            "y": 0
+            "y": 6
           },
           "datasource": {
             "type": "prometheus",
@@ -226,12 +314,12 @@ data:
           "id": 3,
           "type": "stat",
           "title": "Certificate expires in",
-          "description": "Leaf certificates last 90 days and renew automatically. Amber under 14 days, red under 0. The root authority expires in 2031 and has no rotation plan, which is gap 12.",
+          "description": "Leaf certificates last 90 days and renew automatically. Amber under 14 days, red once expired. The root authority expires in 2031 and has no rotation plan, which is gap 12.",
           "gridPos": {
             "h": 5,
             "w": 6,
             "x": 12,
-            "y": 0
+            "y": 6
           },
           "datasource": {
             "type": "prometheus",
@@ -300,7 +388,7 @@ data:
             "h": 5,
             "w": 6,
             "x": 18,
-            "y": 0
+            "y": 6
           },
           "datasource": {
             "type": "prometheus",
@@ -369,7 +457,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 5
+            "y": 11
           },
           "datasource": {
             "type": "prometheus",
@@ -432,7 +520,7 @@ data:
             "h": 8,
             "w": 6,
             "x": 12,
-            "y": 5
+            "y": 11
           },
           "datasource": {
             "type": "prometheus",
@@ -489,12 +577,12 @@ data:
           "id": 7,
           "type": "stat",
           "title": "Targets not reporting",
-          "description": "Anything Prometheus is supposed to scrape and cannot reach. This is what exposed the missing firewall rule for port 9100 on 15 September 2026. Zero is the healthy answer.",
+          "description": "Anything Prometheus should scrape and cannot reach. This is what exposed the missing firewall rule for port 9100 on 15 September 2026. Zero is the healthy answer.",
           "gridPos": {
             "h": 8,
             "w": 6,
             "x": 18,
-            "y": 5
+            "y": 11
           },
           "datasource": {
             "type": "prometheus",
@@ -554,12 +642,12 @@ data:
           "id": 8,
           "type": "bargauge",
           "title": "Restarts in the last 24h, by namespace",
-          "description": "Counts resets when a pod is replaced, so a plain total quietly undercounts. increase() handles that. Note this still includes every restart caused by shutting the lab down.",
+          "description": "The counter resets whenever a pod is replaced, so a plain total quietly undercounts. increase() handles that. This still includes every restart caused by shutting the lab down.",
           "gridPos": {
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 13
+            "y": 19
           },
           "datasource": {
             "type": "prometheus",
@@ -621,12 +709,12 @@ data:
           "id": 9,
           "type": "stat",
           "title": "Containers last killed for memory",
-          "description": "THIS is the panel that separates a crash from a bedtime. A restart count tells you something stopped. The reason tells you whether it failed or whether you switched the machine off. OOMKilled means it ran out of memory.",
+          "description": "THE panel that separates a crash from a bedtime. A restart count says something stopped. The reason says whether it failed or whether you switched the machine off. On 2026-10-26 this read 1: Grafana, killed five times for crossing a 256Mi ceiling we had set below its own measured usage.",
           "gridPos": {
             "h": 8,
             "w": 4,
             "x": 8,
-            "y": 13
+            "y": 19
           },
           "datasource": {
             "type": "prometheus",
@@ -686,12 +774,12 @@ data:
           "id": 10,
           "type": "table",
           "title": "Containers that have restarted",
-          "description": "Every container with a restart count above zero, highest first. Read it alongside the panel to the left: a high count with no OOMKilled is almost certainly lab shutdowns, not failures.",
+          "description": "Every container with a restart count above zero, highest first. Read it beside the panel to the left: a high count with no memory kills is almost certainly lab shutdowns, not failures.",
           "gridPos": {
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 13
+            "y": 19
           },
           "datasource": {
             "type": "prometheus",
@@ -780,12 +868,12 @@ data:
           "id": 11,
           "type": "table",
           "title": "Pod uptime, youngest first",
-          "description": "How long each pod has been running. Youngest first on purpose: a pod only seconds old when you changed nothing is the first sign that something restarted without being asked.",
+          "description": "How long each pod has been running. Youngest first on purpose: a pod only seconds old when you changed nothing is the first sign something restarted without being asked.",
           "gridPos": {
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 21
+            "y": 27
           },
           "datasource": {
             "type": "prometheus",
@@ -833,7 +921,7 @@ data:
             "sortBy": [
               {
                 "desc": true,
-                "displayName": "Value"
+                "displayName": "Uptime"
               }
             ]
           },

@@ -73,3 +73,44 @@ spec:
       labels:
         site: shiftpilot
         check: http-redirect
+---
+# Grafana, added 2026-10-26 after it crashed repeatedly and nothing was asking
+# whether a person could open it.
+#
+# The alert that did fire said "a pod is restarting repeatedly", which is a
+# symptom. What anyone actually cared about was "I cannot open Grafana", and no
+# check in this cluster was asking that about anything except shiftpilot.lab.
+# One site watched like a visitor, one not, and the unwatched one is the one
+# that broke. Same shape as 7 September, new service.
+#
+# TARGET IS /api/health, NOT THE FRONT PAGE.
+#
+# Grafana answers the front page with a 302 redirect to its login screen, so a
+# check demanding 200 would fail forever on a perfectly healthy Grafana.
+# /api/health needs no login and returns 200 with a short status document. It is
+# the same address Kubernetes already uses for its own liveness check on this
+# pod, which can be read off `kubectl describe pod`.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: zp-grafana
+  namespace: monitoring
+  labels:
+    release: kps
+spec:
+  # Five minutes rather than one. Grafana is a tool used by one person, not a
+  # service customers depend on, so noticing quickly matters less.
+  interval: 300s
+  scrapeTimeout: 10s
+  module: zp_https
+  prober:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+    scheme: http
+    path: /probe
+  targets:
+    staticConfig:
+      static:
+        - https://grafana.shiftpilot.lab/api/health
+      labels:
+        site: grafana
+        tier: internal
