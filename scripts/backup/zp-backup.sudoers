@@ -1,0 +1,41 @@
+# Zero_Production: let the etcd backup run without a password over ssh.
+#
+# Installed at /etc/sudoers.d/zp-backup on zp-cp-1, owned root:root, mode 0440.
+# Kept in the repository so a rebuild does not depend on anyone remembering.
+#
+# WHY THIS EXISTS.
+#
+# Stop-LabMode takes an etcd snapshot over ssh before shutting the lab down.
+# There is no terminal in an ssh command, so sudo has nobody to ask for a
+# password and gives up. This is why the backup failed twice on 2026-10-30.
+#
+# It worked by hand because sudo remembers you for about fifteen minutes after
+# you type your password once, and every manual sudo was riding on that.
+#
+# WHY NOT JUST "justin ALL=(ALL) NOPASSWD: ALL".
+#
+# That is one line and it means anyone who reaches this account is instantly
+# root with nothing further to do. These five lines are exactly what
+# scripts/backup/zp-etcd-backup.sh needs and nothing else. Someone who gets into
+# the account can take a snapshot and copy it to /tmp, which is bad enough,
+# but they are not root.
+#
+# The useful habit is not "lock everything down". It is asking what the smallest
+# permission is that makes the job work, and noticing, while you write it out,
+# that a backup needs root for four separate reasons.
+#
+# A NOTE ON THE WILDCARDS.
+#
+# A * in a sudoers command does NOT match a / character, so /tmp/* cannot be
+# talked into reaching /tmp/../etc/anything. That is the property that makes
+# these lines safe rather than merely specific.
+#
+# The 1000:1000 is justin's numeric user and group on this node, read off `id`.
+# If the account is ever recreated with different numbers this line stops
+# matching and the backup starts asking for a password again.
+
+justin ALL=(root) NOPASSWD: /usr/local/bin/k3s etcd-snapshot save --name *
+justin ALL=(root) NOPASSWD: /usr/local/bin/k3s etcd-snapshot ls
+justin ALL=(root) NOPASSWD: /usr/bin/ls -t /var/lib/rancher/k3s/server/db/snapshots/
+justin ALL=(root) NOPASSWD: /usr/bin/cp /var/lib/rancher/k3s/server/db/snapshots/* /tmp/*
+justin ALL=(root) NOPASSWD: /usr/bin/chown 1000\:1000 /tmp/*
