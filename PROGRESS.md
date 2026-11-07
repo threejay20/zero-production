@@ -3,7 +3,7 @@
 Legend: `[ ]` not started, `[~]` in progress, `[x]` complete and demonstrated.
 A box is only ticked when I have **demonstrated** the skill, not when I have read about it.
 
-Last updated: 2026-09-15, end of Sprint 7.
+Last updated: 2026-11-07, end of Sprint 10.
 
 ## STARTUP
 ```
@@ -11,14 +11,14 @@ Last updated: 2026-09-15, end of Sprint 7.
 [x] Technical requirements
 [x] Non-functional requirements
 [~] Architecture                     homelab measured and corrected, AWS reference still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0016 written
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0017 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0016 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0017 written, 0002 to 0004 outstanding
                                      0010 supersedes the ingress decision in 0006
 ```
 
@@ -34,15 +34,17 @@ Last updated: 2026-09-15, end of Sprint 7.
 [x] TLS                              private CA, cert-manager, valid chain in the browser, HTTP redirected
 [x] Firewall                         ufw on both nodes, cluster ports, forward policy verified
 [x] SSH                              keys, agent, hardening, publickey-only proven
-[ ] Backups
+[~] Backups                          etcd snapshot at shutdown, checksum-verified off the VM, never restored
 ```
 
 ## TERRAFORM
 ```
-[ ] Providers      [ ] Resources     [ ] Variables    [ ] Outputs
-[ ] Modules        [ ] State         [ ] Secrets      [ ] Environments
-[ ] Drift          [ ] Import        [ ] Refactoring
+[x] Providers      [x] Resources     [ ] Variables    [x] Outputs
+[ ] Modules        [x] State         [~] Secrets      [ ] Environments
+[x] Drift          [x] Import        [ ] Refactoring
 ```
+Terraform v1.17.0 owns all five Helm releases, adopted rather than rebuilt, with no pod
+restarted. State is a local file, excluded from git, and nothing backs it up. ADR-0017.
 
 ## KUBERNETES
 ```
@@ -69,7 +71,7 @@ Last updated: 2026-09-15, end of Sprint 7.
 
 ## SECURITY
 ```
-[ ] IAM                       [ ] RBAC                   [x] Secrets
+[ ] IAM                       [ ] RBAC                   [~] Secrets
 [x] TLS                       [~] Network security       [ ] SAST
 [ ] DAST                      [ ] Dependency scanning    [ ] Container scanning
 [ ] IaC scanning              [ ] Kubernetes security
@@ -85,10 +87,12 @@ Last updated: 2026-09-15, end of Sprint 7.
 
 ## OPERATIONS
 ```
-[ ] Backups                   [ ] Disaster recovery      [ ] RPO
+[~] Backups                   [ ] Disaster recovery      [ ] RPO
 [ ] RTO                       [x] Incident response      [x] Postmortems
 [~] Runbooks                  [ ] Cost optimization      [x] Capacity planning
 ```
+Backups are taken and verified. **No restore has ever been attempted**, so disaster
+recovery, RPO and RTO stay empty. A backup nobody has restored from is a hypothesis.
 
 ## CAREER
 ```
@@ -126,6 +130,10 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | Alerts | Two rules written, one for the site being unreachable and one, using `absent()`, for the checker itself going quiet. Delivered by email through Gmail, with the password sealed, committed, decrypted in-cluster and read from a mounted file so it appears in no configuration. Proven end to end by `Watchdog` arriving, and then by `AlertmanagerFailedToSendAlerts` reporting that 47.72 percent of notifications had failed during the hour the password was empty. ADR-0016 |
 | Alertmanager | Thirty rule bundles had been evaluating correctly for fifteen days with every result discarded, because nothing had been given a destination. Watchdog is deliberately routed to the inbox rather than thrown away, so that its absence rather than its arrival is the signal |
 | Incident response, Postmortems | `docs/postmortems/2026-09-15-control-plane-restart.md`. Root-caused from evidence rather than guessed: two hypotheses were raised, a kernel out-of-memory kill and `systemd-oomd`, and both were eliminated by looking in about two minutes each. The real cause was found in the systemd journal. Written blameless, with a timeline, contributing factors ranked, what went badly including the capacity model that was ignored, and seven numbered actions of which two are done and five remain open |
+
+| Backups | `Stop-LabMode` takes an etcd snapshot on the control plane, copies it off the virtual machine, and compares a SHA-256 fingerprint on both sides before keeping it. Seven copies retained. Scheduled by **event rather than by clock**, because K3s' twelve-hourly default produced four backups in seven weeks on a lab that runs in bursts, and fired at the two times of day work actually happens. Needed a narrow `/etc/sudoers.d/zp-backup` with five NOPASSWD entries, because sudo has nobody to ask for a password over ssh. **Never restored from.** `scripts/backup/`, `lab-mode.ps1` |
+| Terraform | Five Helm releases adopted into Terraform on 2026-11-07 without restarting a single container: Traefik held 14 restarts and 57 days, Argo CD's four held 55 days, Grafana 12, Prometheus 16, and the site answered 200 afterwards. Adoption doubled as an audit and **all five settings files matched what was actually deployed**, including the Grafana figures corrected on 26 October. Done with `import` blocks rather than the `terraform import` command, so each adoption appeared in a plan that could be read before anything happened. ADR-0017 |
+| Drift detection | Demonstrated in the only way that counts: five independent comparisons of a written description against live infrastructure, with the deployed values printed beside the file. Zero drift found. A clean `terraform plan` afterwards is a repeatable, one-command version of the same check |
 
 ## Corrections made
 
@@ -168,9 +176,19 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-10-26 | The Helm repository cache in `%TEMP%` was deleted by Windows again and broke `helm upgrade` **in the middle of the incident**. This was found and written down on 2026-09-30 as belonging in the rebuild runbook, and the runbook was not written. Cost a minute here; during a real rebuild it would cost considerably more. Gap 16, now with a worked example |
 | 2026-09-30 | **A whole measurement method was invalidated, not just a number.** VirtualBox does not appear among the host's ten largest memory consumers, and all eight of its processes hold only 102 MB of working set between them, despite the two machines being allocated 5 GB. The memory is genuinely consumed, proven by difference twice over. Guest RAM is allocated and **locked by VirtualBox's kernel driver**, so it is accounted against the kernel and never appears in the supervising process. **Rule: audit host memory by difference, stopped versus running and settled both times, never by summing process working sets** — that method is blind to the largest consumer on the machine. A per-process sort is still the right tool for choosing which application to close, which is all `lab-mode.ps1` uses it for |
 
+| 2026-10-30 | **A backup had been failing silently for six weeks and nothing said so.** `sudo k3s etcd-snapshot ls` showed a zero-byte `.part` file dated 2026-09-15, left behind when the scheduled snapshot died in the same etcd contention that restarted the control plane. It sat in the snapshots folder looking like a backup until somebody listed the directory by hand. The September postmortem now has a contributing factor it did not have before: **the scheduled snapshot was not an innocent bystander, it fired at 00:00:02 and etcd latency went from ~130 ms to 1.9 s within two seconds** |
+| 2026-10-30 | **The backup worked by hand and failed over ssh, twice, for a reason that looked like nothing.** `sudo` caches your password for about fifteen minutes, so every manual test was riding on a password typed earlier. An ssh command has no terminal, so sudo had nobody to ask and gave up. Fixed with five narrow NOPASSWD entries rather than a blanket rule, on the principle that the useful question is not "how do I lock this down" but "what is the smallest permission that makes the job work" |
+| 2026-11-07 | **The existence of a values file does not prove it was deployed.** `Get-ChildItem` found five, which answers "do files exist" and not "do they match the cluster". The import plans answered the real question by printing the deployed settings beside the file. All five matched, but the proof came from the import rather than from the listing. Same shape as every other check in this project that travelled the wrong path |
+| 2026-11-07 | **An adoption silently became a creation.** An `import` block was removed from the Terraform configuration by mistake and the plan changed from `1 to import, 1 to change` to `1 to add`, with no warning. Terraform reads "absent from my memory" as "absent from the world" and has no category for "exists, but not mine". Helm would have refused the duplicate name; **AWS would not have**, and the result there is two of something with traffic split between them. Caught only because the plan was read before typing `yes` |
+| 2026-11-07 | **Adopting a release applies the provider's defaults for everything not stated.** `max_history` defaults to 10 in the Helm command line and to **0, meaning unlimited, in the Terraform provider**, so importing would have quietly switched every release to keeping revisions forever. Helm stores each revision as a Secret in etcd, which is the database that struggled on 2026-09-15 while a 405 KB release Secret was being written. Set to 5 deliberately on all five. **Silence in a resource block is not neutrality, it is a default you did not choose** |
+| 2026-11-07 | **A Helm upgrade is not purely declarative.** Adopting Argo CD ran `argocd-redis-secret-init`, a chart hook Job, despite the rendered objects being identical, and that is why it took 49 seconds rather than 2. Harmless and idempotent here. A chart with a database migration in a pre-upgrade hook would make a "no change" adoption anything but, so hooks get checked before a chart is adopted |
+| 2026-11-07 | **The Helm cache in `%TEMP%` broke a command for the third time**, now `terraform plan`. Found 2026-09-30, broke `helm upgrade` mid-incident on 2026-10-26, written into that postmortem as action 7 and left open both times. The fix was one environment variable: `HELM_REPOSITORY_CACHE` now points at `C:\Users\3Jay\.helm\cache`. **An open action is a thing that comes back at the least convenient moment.** It also exposed a reproducibility hole: Terraform is only as reproducible as the things it shells out to, and this configuration needs `helm repo add` on any new machine |
+| 2026-11-07 | **PowerShell split a command-line argument at a full stop.** `terraform plan -out=blackbox.tfplan` failed with "Too many command line arguments" because Terraform received `-out=blackbox` and a stray `.tfplan`; the error mentioning a working directory is what gave it away. The same flag without a dot had worked minutes earlier. **Fifth argument-mangling failure in this project.** Rule: quote the whole argument when passing it to a program that is not PowerShell |
+| 2026-11-07 | **The sealed-secrets key rotated and the backup of it did not.** Two keys now exist, one 55 days old and one 12 days old, because the controller rotates roughly every thirty days and keeps the old keys to open old secrets. The September copy saved next to `Lab_info.txt` holds only the first. Everything sealed so far is still recoverable; **anything sealed from now on is not covered by that file.** Nothing is broken, and a safety net is smaller than it was believed to be. This is how backups stop working: not by failing, but by going stale while the system moves on. The etcd snapshot captures every key automatically, which is the better answer |
+
 ## Current position
 
-**Sprint 7 complete. Phase 2, cluster foundations.**
+**Sprint 10 complete. Phase 3 started, infrastructure as code.**
 
 Running: a two-node K3s v1.36.4+k3s1 cluster on zp-cp-1 (192.168.56.11) and
 zp-w-1 (192.168.56.12), both now allocated 2560 MB, with embedded etcd and servicelb
@@ -198,10 +216,24 @@ email. **Both were proven rather than assumed:** breaking the site drove the pro
 zero while every component still reported itself healthy, and the first alert to arrive
 was the monitoring reporting its own hour of failed deliveries.
 
-**Next:** one dashboard defined as code rather than clicked together, an alert on node
-memory to close the last open action from the September incident, and the first technical
-interview, which the project brief asks for after every major phase and which has never
-been run.
+Ten alert rules are now written as code and delivered by Argo CD, covering the site, the
+checkers themselves, node memory, control plane restarts and every container against its
+own ceiling. A twelve-panel platform health dashboard is defined as a ConfigMap rather
+than clicked together, with currently-firing alerts at the top of it.
+
+The cluster database is captured every time the lab shuts down, copied off the virtual
+machine and checksum-verified on arrival. **Seven copies exist and not one has ever been
+restored from**, which is recorded here as a hypothesis rather than a capability.
+
+Terraform owns all five Helm releases. They were adopted rather than rebuilt, and nothing
+restarted: every pod kept its age and restart count through all five changes and the site
+answered 200 at the end. The adoption doubled as an audit of the repository against the
+cluster, and the repository passed. cert-manager and MetalLB stay outside it, because they
+were installed with `kubectl apply` and there is no release to take over.
+
+**Next:** the restore test, deliberately deferred and still the largest open risk in the
+project. Then remote state, and the first technical interview, which the project brief
+asks for after every major phase and which has never been run.
 
 **Known gaps, carried forward:**
 
@@ -341,3 +373,39 @@ been run.
     not high availability. On 2026-09-15 that warning became a 35 second outage from an
     event that a real cluster handles as a failover. This is the clearest example in the
     project of the difference between simulated and real high availability.
+38. **No restore has ever been attempted, and this is the largest open risk here.**
+    Seven verified etcd snapshots exist. Not one has been read back. Until a restore
+    happens, "we have backups" is a belief about seven files, RTO is unknown, and the
+    rebuild runbook can only be written from imagination. **Deliberately deferred on
+    2026-11-07 to the end of the project rather than skipped**, which is recorded so the
+    deferral stays visible instead of quietly becoming done.
+39. **The Terraform state file is on one disk with no backup.** It is the record of
+    which five releases Terraform owns, it is excluded from git because it stores
+    everything in plain readable text, and nothing copies it anywhere. Losing it costs a
+    repeat of the import work rather than the infrastructure, but it is a new critical
+    artifact that did not exist before 2026-11-07. Remote state with locking is the
+    answer and is not done.
+40. **Terraform depends on this laptop's Helm repository cache.** The configuration is
+    version-pinned and in git, and it still fails on any machine where `helm repo add`
+    has not been run. A pipeline would need that step before Terraform ever runs. Belongs
+    in the rebuild runbook alongside gap 16.
+41. **The sealed-secrets key backup is stale.** Two keys exist, 55 and 12 days old, and
+    the September copy saved beside `Lab_info.txt` holds only the first. Everything
+    sealed so far is still recoverable; anything sealed from now on is not covered by
+    that file. The etcd snapshot captures both automatically, which makes gap 38 more
+    urgent rather than less.
+42. **cert-manager and MetalLB are outside Terraform.** They went in with
+    `kubectl apply -f` and have no Helm release to adopt. Bringing them in means
+    reinstalling them as charts, which risks an outage in the certificate authority and
+    the load balancer at once, or hand-labelling every object so Helm accepts ownership.
+    Two of seven components, stated rather than implied. ADR-0017.
+43. **K3s still takes its own snapshot every twelve hours**, at 00:00 and 12:00 UTC,
+    which is 08:00 and 20:00 local and therefore the middle of the working day. It now
+    adds nothing, because the shutdown backup covers it, and it has already contributed
+    to one outage. Turning it off is a change to how K3s starts and deserves its own
+    moment.
+44. **Every backup is on the same physical disk as everything it protects.** The etcd
+    snapshots, the repository, the virtual machines and the key file all live on one
+    SSD. Encryption has been deferred until a copy actually leaves the laptop, on the
+    grounds that encrypting a file that never moves protects against nothing that is not
+    already lost.
