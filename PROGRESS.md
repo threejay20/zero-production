@@ -11,14 +11,14 @@ Last updated: 2026-11-07, end of Sprint 10.
 [x] Technical requirements
 [x] Non-functional requirements
 [~] Architecture                     homelab measured and corrected, AWS reference still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0017 written
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0018 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0017 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0018 written, 0002 to 0004 outstanding
                                      0010 supersedes the ingress decision in 0006
 ```
 
@@ -44,7 +44,8 @@ Last updated: 2026-11-07, end of Sprint 10.
 [x] Drift          [x] Import        [ ] Refactoring
 ```
 Terraform v1.17.0 owns all five Helm releases, adopted rather than rebuilt, with no pod
-restarted. State is a local file, excluded from git, and nothing backs it up. ADR-0017.
+restarted. State lives in S3 with versioning and locking, not on the laptop. No variables,
+no modules, no environments yet. ADR-0017, ADR-0018.
 
 ## KUBERNETES
 ```
@@ -186,6 +187,9 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-11-07 | **PowerShell split a command-line argument at a full stop.** `terraform plan -out=blackbox.tfplan` failed with "Too many command line arguments" because Terraform received `-out=blackbox` and a stray `.tfplan`; the error mentioning a working directory is what gave it away. The same flag without a dot had worked minutes earlier. **Fifth argument-mangling failure in this project.** Rule: quote the whole argument when passing it to a program that is not PowerShell |
 | 2026-11-07 | **The sealed-secrets key rotated and the backup of it did not.** Two keys now exist, one 55 days old and one 12 days old, because the controller rotates roughly every thirty days and keeps the old keys to open old secrets. The September copy saved next to `Lab_info.txt` holds only the first. Everything sealed so far is still recoverable; **anything sealed from now on is not covered by that file.** Nothing is broken, and a safety net is smaller than it was believed to be. This is how backups stop working: not by failing, but by going stale while the system moves on. The etcd snapshot captures every key automatically, which is the better answer |
 
+| 2026-11-07 | **The Helm provider answers "it does not exist" when it means "I cannot see".** With the cluster powered off, `terraform plan` refreshed all five releases, found nothing, and produced a confident plan reading `5 to add`. The state was intact the whole time and `terraform state list` proved it a second earlier. **The Kubernetes provider, in the same run, against the same unreachable cluster, errored honestly.** Two providers, one failure, two behaviours. What prevented a plan being applied was the Kubernetes data source aborting the run, and that data source was written as a throwaway plumbing test an hour earlier. **Luck, not design.** The rule: a plan is only as true as the connection it was made over, and a tool that fails loudly cannot be assumed |
+| 2026-11-07 | **"Powered on" is not "ready", and the second attempt made the same wrong plan.** The virtual machines reported started, `terraform plan` was run about thirty seconds later, and the API server was still booting. Second time in one session that something was asked before it was ready. New ordering, kept as a habit: **`kubectl get nodes` must return two `Ready` lines before any Terraform command.** A cheap check that fails honestly, run before an expensive one that does not, is most of what a runbook is |
+
 ## Current position
 
 **Sprint 10 complete. Phase 3 started, infrastructure as code.**
@@ -230,6 +234,11 @@ restarted: every pod kept its age and restart count through all five changes and
 answered 200 at the end. The adoption doubled as an audit of the repository against the
 cluster, and the repository passed. cert-manager and MetalLB stay outside it, because they
 were installed with `kubectl apply` and there is no release to take over.
+
+Terraform state is in S3 rather than on the laptop, versioned so a bad run can be rolled
+back, and locked by S3 itself. This is the project's first real AWS footprint. Expected
+cost is under a cent a month, behind a 10 USD budget alarm set before anything was
+created.
 
 **Next:** the restore test, deliberately deferred and still the largest open risk in the
 project. Then remote state, and the first technical interview, which the project brief
@@ -379,12 +388,19 @@ asks for after every major phase and which has never been run.
     rebuild runbook can only be written from imagination. **Deliberately deferred on
     2026-11-07 to the end of the project rather than skipped**, which is recorded so the
     deferral stays visible instead of quietly becoming done.
-39. **The Terraform state file is on one disk with no backup.** It is the record of
-    which five releases Terraform owns, it is excluded from git because it stores
-    everything in plain readable text, and nothing copies it anywhere. Losing it costs a
-    repeat of the import work rather than the infrastructure, but it is a new critical
-    artifact that did not exist before 2026-11-07. Remote state with locking is the
-    answer and is not done.
+39. ~~**The Terraform state file is on one disk with no backup.**~~ **Closed 2026-11-07,
+    same day it was opened.** State now lives in S3 at
+    `zp-terraform-state-kavira/lab/terraform.tfstate` with versioning on, so every
+    previous copy is kept, and locking handled by S3 itself rather than a DynamoDB table.
+    The 48 KB local backup left behind by the migration was deleted once a plan returned
+    `No changes` with no local state present. ADR-0018. What remains is that access is a
+    long-lived IAM user with static keys on the laptop, which belongs to Phase 8.
+45. **Nothing protects against the Helm provider's "unreachable equals empty" answer.**
+    When it cannot reach the cluster it reports every release as absent and plans to
+    create them. Today a Kubernetes data source in the same configuration errored
+    honestly and aborted the plan, which was luck rather than design. The habit that
+    follows is to run `kubectl get nodes` before `terraform plan`, and it is a habit
+    rather than a control.
 40. **Terraform depends on this laptop's Helm repository cache.** The configuration is
     version-pinned and in git, and it still fails on any machine where `helm repo add`
     has not been run. A pipeline would need that step before Terraform ever runs. Belongs
