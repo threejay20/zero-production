@@ -77,8 +77,11 @@ resource "helm_release" "platform" {
   # etcd. Five is deliberate. Written once now rather than five times.
   max_history = 5
 
+  # Two levels up, because this configuration lives at terraform/lab/ and the
+  # values files live at the repository root. Relative on purpose, so it works
+  # on a machine that is not this laptop.
   values = [
-    file("${path.module}/../helm/${each.value.values_dir}/values.yaml")
+    file("${path.module}/../../helm/${each.value.values_dir}/values.yaml")
   ]
 }
 

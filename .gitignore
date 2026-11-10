@@ -65,9 +65,23 @@ desktop.ini
 .vscode/
 .idea/
 *.bak
-# Terraform
-terraform/.terraform/
-terraform/*.tfstate
-terraform/*.tfstate.*
-terraform/tfplan
-terraform/*.tfplan
+
+# --- Terraform ---
+#
+# These are deliberately NOT anchored to a folder. The first version said
+# terraform/.terraform/ and stopped matching the moment the configuration
+# moved to terraform/lab/, which offered about a hundred megabytes of provider
+# binaries up for commit. A pattern with no leading or middle slash matches at
+# any depth, which is what we want here.
+#
+# .terraform.lock.hcl is deliberately NOT ignored. It records the exact
+# provider versions and is how a rebuild gets the same ones.
+#
+# Note for later: .tfvars files are not ignored, because ours will hold sizes
+# and zone counts rather than secrets. If that ever stops being true, this is
+# the line that has to change.
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+*.tfplan
