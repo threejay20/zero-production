@@ -3,22 +3,22 @@
 Legend: `[ ]` not started, `[~]` in progress, `[x]` complete and demonstrated.
 A box is only ticked when I have **demonstrated** the skill, not when I have read about it.
 
-Last updated: 2026-11-07, end of Sprint 10.
+Last updated: 2026-11-13, end of Sprint 11.
 
 ## STARTUP
 ```
 [x] Business requirements
 [x] Technical requirements
 [x] Non-functional requirements
-[~] Architecture                     homelab measured and corrected, AWS reference still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0018 written
+[~] Architecture                     homelab measured and corrected, AWS network written as Terraform, rest of AWS still high level
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0019 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0018 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0019 written, 0002 to 0004 outstanding
                                      0010 supersedes the ingress decision in 0006
 ```
 
@@ -39,13 +39,15 @@ Last updated: 2026-11-07, end of Sprint 10.
 
 ## TERRAFORM
 ```
-[x] Providers      [x] Resources     [ ] Variables    [x] Outputs
-[ ] Modules        [x] State         [~] Secrets      [ ] Environments
-[x] Drift          [x] Import        [ ] Refactoring
+[x] Providers      [x] Resources     [x] Variables    [x] Outputs
+[x] Modules        [x] State         [~] Secrets      [~] Environments
+[x] Drift          [x] Import        [x] Refactoring
 ```
 Terraform v1.17.0 owns all five Helm releases, adopted rather than rebuilt, with no pod
-restarted. State lives in S3 with versioning and locking, not on the laptop. No variables,
-no modules, no environments yet. ADR-0017, ADR-0018.
+restarted. State lives in S3 with versioning and locking, not on the laptop. The AWS
+network exists as one module called by three environments, planned against a real account
+and never applied. Environments stay at in progress because nothing has ever been promoted
+through them. ADR-0017, ADR-0018, ADR-0019.
 
 ## KUBERNETES
 ```
@@ -190,9 +192,13 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-11-07 | **The Helm provider answers "it does not exist" when it means "I cannot see".** With the cluster powered off, `terraform plan` refreshed all five releases, found nothing, and produced a confident plan reading `5 to add`. The state was intact the whole time and `terraform state list` proved it a second earlier. **The Kubernetes provider, in the same run, against the same unreachable cluster, errored honestly.** Two providers, one failure, two behaviours. What prevented a plan being applied was the Kubernetes data source aborting the run, and that data source was written as a throwaway plumbing test an hour earlier. **Luck, not design.** The rule: a plan is only as true as the connection it was made over, and a tool that fails loudly cannot be assumed |
 | 2026-11-07 | **"Powered on" is not "ready", and the second attempt made the same wrong plan.** The virtual machines reported started, `terraform plan` was run about thirty seconds later, and the API server was still booting. Second time in one session that something was asked before it was ready. New ordering, kept as a habit: **`kubectl get nodes` must return two `Ready` lines before any Terraform command.** A cheap check that fails honestly, run before an expensive one that does not, is most of what a runbook is |
 
+| 2026-11-10 | **Renaming things in Terraform is a demolition unless you say otherwise.** Collapsing five Helm release blocks into one `for_each` block changed every address in the state, which Terraform reads as five things to destroy and five to create: the whole platform uninstalled and reinstalled, front door included. Five `moved` blocks said "same thing, new name" instead, and the plan reported `0 to add, 0 to change, 0 to destroy` with 32 unchanged attributes on each release. Helm revisions and timestamps afterwards proved no Helm command ran. The rule underneath: Terraform makes reality match the configuration, and anything it owns that the configuration stops mentioning, it deletes |
+| 2026-11-10 | **One folder move broke two unrelated things for the same reason.** Moving the lab configuration into `terraform/lab/` broke the `file()` path to the Helm settings, which was relative to the folder, and silently disabled the ignore rules, which named the folder. The second one offered about a hundred megabytes of provider binaries up for commit. Found by reading `git status` before `git add`, not by anything failing. Ignore rules are now written without a folder so they match at any depth, and were tested with `git check-ignore` |
+| 2026-11-13 | **A plan with the right count and the wrong content.** The staging environment was copied from development and planned `20 to add`, exactly the expected number, while still carrying development's address range and a project tag mangled by a find-and-replace. The validation rules passed too, because the range was a perfectly valid /16. **No tool can know that a valid range belongs to another environment.** Only reading the plan against the decision table caught it. Checking the summary line is necessary and not sufficient |
+
 ## Current position
 
-**Sprint 10 complete. Phase 3 started, infrastructure as code.**
+**Sprint 11 complete. Phase 3, infrastructure as code, with the AWS reference architecture begun.**
 
 Running: a two-node K3s v1.36.4+k3s1 cluster on zp-cp-1 (192.168.56.11) and
 zp-w-1 (192.168.56.12), both now allocated 2560 MB, with embedded etcd and servicelb
@@ -240,9 +246,18 @@ back, and locked by S3 itself. This is the project's first real AWS footprint. E
 cost is under a cent a month, behind a 10 USD budget alarm set before anything was
 created.
 
-**Next:** the restore test, deliberately deferred and still the largest open risk in the
-project. Then remote state, and the first technical interview, which the project brief
-asks for after every major phase and which has never been run.
+The lab's Terraform was restructured from five repeated blocks into one block and a table,
+with every address in the state renamed and nothing destroyed.
+
+The AWS reference architecture has its first layer. The network is one module with five
+settings, called by production (10.20.0.0/16, three zones, three NAT gateways), staging
+(10.30.0.0/16, two zones, one gateway) and development (10.40.0.0/16, two zones, one
+gateway). Seventy-one resources planned against a real account, none built, nothing spent.
+ADR-0019.
+
+**Next:** the EKS layer on top of the network, then the database. The restore test remains
+deliberately deferred and is still the largest open risk in the project. The first
+technical interview, which the brief asks for after every major phase, has never been run.
 
 **Known gaps, carried forward:**
 
