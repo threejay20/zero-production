@@ -38,3 +38,20 @@ module "networking" {
   az_count          = 2
   nat_gateway_count = 1
 }
+
+module "eks" {
+  source = "../../modules/eks"
+
+  name               = "kavira-staging"
+  kubernetes_version = "1.36"
+
+  # The cluster goes in the private subnets the network module built.
+  subnet_ids = module.networking.private_subnet_ids
+
+  node_min_size = 1
+  node_max_size = 2
+
+  # Stand-in range reserved for documentation. In a real company this would be
+  # the address the VPN or office comes out of.
+  api_public_access_cidrs = ["203.0.113.0/24"]
+}

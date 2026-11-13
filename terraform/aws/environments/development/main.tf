@@ -1,5 +1,5 @@
-# Development environment. Calls the networking module with development's
-# settings. This is planned against the real account and never applied.
+# Development environment. Calls the networking and EKS modules with
+# development's settings. Planned against the real account, never applied.
 #
 # No backend block yet: nothing is applied, so there is no state to store.
 # If this were ever built, its state would live at
@@ -37,4 +37,22 @@ module "networking" {
   vpc_cidr          = "10.40.0.0/16"
   az_count          = 2
   nat_gateway_count = 1
+}
+
+module "eks" {
+  source = "../../modules/eks"
+
+  name               = "kavira-development"
+  kubernetes_version = "1.36"
+
+  # The cluster goes in the private subnets the network module built.
+  subnet_ids = module.networking.private_subnet_ids
+
+  node_min_size = 1
+  node_max_size = 3
+
+
+  # Placeholder for corporate office or VPN egress CIDR (203.0.113.0/24 is a TEST-3 documentation network reserved worldwide)
+
+  api_public_access_cidrs = ["203.0.113.0/24"]
 }

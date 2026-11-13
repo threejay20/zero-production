@@ -5,9 +5,7 @@
 # If this were ever built, its state would live at
 # aws/production/terraform.tfstate in the state bucket.
 #
-# No backend block yet: nothing is applied, so there is no state to store.
-# If this were ever built, its state would live at
-# aws/development/terraform.tfstate in the state bucket.
+
 
 terraform {
   required_version = ">= 1.10"
@@ -41,4 +39,21 @@ module "networking" {
   vpc_cidr          = "10.20.0.0/16"
   az_count          = 3
   nat_gateway_count = 3
+}
+
+module "eks" {
+  source = "../../modules/eks"
+
+  name               = "kavira-production"
+  kubernetes_version = "1.36"
+
+  # The cluster goes in the private subnets the network module built.
+  subnet_ids = module.networking.private_subnet_ids
+
+  node_min_size = 3
+  node_max_size = 9
+
+  # Stand-in range reserved for documentation. In a real company this would be
+  # the address the VPN or office comes out of.
+  api_public_access_cidrs = ["203.0.113.0/24"]
 }
