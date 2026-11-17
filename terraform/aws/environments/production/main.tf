@@ -57,3 +57,29 @@ module "eks" {
   # the address the VPN or office comes out of.
   api_public_access_cidrs = ["203.0.113.0/24"]
 }
+
+module "database" {
+  source = "../../modules/database"
+
+  name   = "kavira-production"
+  vpc_id = module.networking.vpc_id
+
+  # The walled-off subnets built for exactly this.
+  subnet_ids = module.networking.database_subnet_ids
+
+  # Only the cluster's workers may connect.
+  allowed_security_group_id = module.eks.cluster_security_group_id
+
+  engine_version = "18.3"
+
+  # Bigger than the other two, because this one serves real customers. A
+  # starting point, not a measured figure: the right size comes from watching
+  # it under a real shift-change peak.
+  instance_class = "db.t4g.medium"
+
+  # A second copy in another zone, so losing a zone does not stop clock-ins.
+  multi_az = true
+
+  # Two full payroll cycles plus room to investigate.
+  backup_retention_days = 35
+}

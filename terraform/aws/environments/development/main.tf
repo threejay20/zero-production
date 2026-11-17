@@ -56,3 +56,20 @@ module "eks" {
 
   api_public_access_cidrs = ["203.0.113.0/24"]
 }
+
+module "database" {
+  source = "../../modules/database"
+
+  name   = "kavira-development"
+  vpc_id = module.networking.vpc_id
+
+  # The walled-off subnets built for exactly this.
+  subnet_ids = module.networking.database_subnet_ids
+
+  # Only the cluster's workers may connect.
+  allowed_security_group_id = module.eks.cluster_security_group_id
+
+  engine_version        = "18.3"
+  multi_az              = false
+  backup_retention_days = 2
+}
