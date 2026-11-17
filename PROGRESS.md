@@ -3,22 +3,22 @@
 Legend: `[ ]` not started, `[~]` in progress, `[x]` complete and demonstrated.
 A box is only ticked when I have **demonstrated** the skill, not when I have read about it.
 
-Last updated: 2026-11-13, end of Sprint 11.
+Last updated: 2026-11-17, end of Sprint 12.
 
 ## STARTUP
 ```
 [x] Business requirements
 [x] Technical requirements
 [x] Non-functional requirements
-[~] Architecture                     homelab measured and corrected, AWS network and EKS written as Terraform, database and the rest still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0020 written
+[~] Architecture                     homelab measured and corrected, AWS network, EKS and database written as Terraform, rest still high level
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0021 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0020 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0021 written, 0002 to 0004 outstanding
                                      0010 supersedes the ingress decision in 0006
 ```
 
@@ -47,7 +47,7 @@ Terraform v1.17.0 owns all five Helm releases, adopted rather than rebuilt, with
 restarted. State lives in S3 with versioning and locking, not on the laptop. The AWS
 network exists as one module called by three environments, planned against a real account
 and never applied. Environments stay at in progress because nothing has ever been promoted
-through them. ADR-0017 to ADR-0020.
+through them. ADR-0017 to ADR-0021.
 
 ## KUBERNETES
 ```
@@ -194,6 +194,8 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 
 | 2026-11-10 | **Renaming things in Terraform is a demolition unless you say otherwise.** Collapsing five Helm release blocks into one `for_each` block changed every address in the state, which Terraform reads as five things to destroy and five to create: the whole platform uninstalled and reinstalled, front door included. Five `moved` blocks said "same thing, new name" instead, and the plan reported `0 to add, 0 to change, 0 to destroy` with 32 unchanged attributes on each release. Helm revisions and timestamps afterwards proved no Helm command ran. The rule underneath: Terraform makes reality match the configuration, and anything it owns that the configuration stops mentioning, it deletes |
 | 2026-11-10 | **One folder move broke two unrelated things for the same reason.** Moving the lab configuration into `terraform/lab/` broke the `file()` path to the Helm settings, which was relative to the folder, and silently disabled the ignore rules, which named the folder. The second one offered about a hundred megabytes of provider binaries up for commit. Found by reading `git status` before `git add`, not by anything failing. Ignore rules are now written without a folder so they match at any depth, and were tested with `git check-ignore` |
+| 2026-11-17 | **A second copy of a database protects against a broken machine and not against a mistake.** Multi-AZ keeps a standby identical to the primary continuously, which is exactly what makes it useless against a bad delete: the standby obeys the same statement a fraction of a second later, leaving two perfect copies of the wrong data. Rewinding from backups is a different mechanism with a different recovery time. Production needs both and they are not alternatives |
+| 2026-11-17 | **A validation can be stricter than the API it describes, and often should be.** The backup retention rule was first written to allow 0, because that is what AWS accepts. Zero means no backups at all. The floor was raised to 1 as a deliberate platform policy, and the error message says AWS would allow 0 and this platform does not, so the next person learns a decision was made rather than assuming a restriction |
 | 2026-11-13 | **Three defaults nobody chose, found by reading one plan.** The first EKS plan showed the cluster's API open to the whole internet, no private path for the workers, and a support setting that keeps an out-of-date cluster running at about six times the price. None of the three was written in the configuration. They were the provider filling in silence, the same way `max_history` became unlimited when the Helm releases were adopted. All three are now stated explicitly, and the settings that differ per environment have no default at all, so leaving one out is an error instead of a quiet choice |
 | 2026-11-13 | **A plan does not check that a version exists.** `terraform plan` would have accepted any Kubernetes version string, because that is only validated when a cluster is created, which in this track is never. The version was checked by asking AWS directly with `aws eks describe-cluster-versions` before it was written down. A plan proves the configuration is well formed and proves less than it appears to |
 | 2026-11-13 | **A plan with the right count and the wrong content.** The staging environment was copied from development and planned `20 to add`, exactly the expected number, while still carrying development's address range and a project tag mangled by a find-and-replace. The validation rules passed too, because the range was a perfectly valid /16. **No tool can know that a valid range belongs to another environment.** Only reading the plan against the decision table caught it. Checking the summary line is necessary and not sufficient |
@@ -263,8 +265,15 @@ publicly only from a listed address range. Ninety-five resources planned across 
 environments, none built, nothing spent. If switched on, the floor would be about 684 USD
 a month. ADR-0020.
 
-**Next:** the database layer, then the pieces the cluster still lacks: an autoscaler,
-identities for pods, and the load balancer. The restore test remains
+Each environment also has a PostgreSQL database on RDS, in the walled-off subnets built
+for it. Production keeps a second copy in another zone and 35 days of recoverable history,
+two full payroll cycles. Staging and development keep neither. The password is generated
+and held by AWS and has never been seen by Terraform or a person. Only things wearing the
+cluster's badge may connect. 107 resources planned across the three environments, none
+built, nothing spent; the floor if switched on would be about 810 USD a month. ADR-0021.
+
+**Next:** the pieces the platform still lacks: an autoscaler, identities for pods, the
+load balancer, and object storage for clock-in photos. The restore test remains
 deliberately deferred and is still the largest open risk in the project. The first
 technical interview, which the brief asks for after every major phase, has never been run.
 
