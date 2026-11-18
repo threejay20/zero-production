@@ -72,7 +72,7 @@ curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server \
 
 | Flag | Why |
 | --- | --- |
-| `--cluster-init` | Embedded **etcd** rather than K3s' default SQLite. Costs roughly 200 MB more RAM. Worth it because etcd is what real Kubernetes runs, and a backup and restore module against SQLite teaches nothing transferable |
+| `--cluster-init` | Embedded **etcd** rather than K3s' default SQLite. Costs roughly 200 MB more RAM. Worth it because etcd is what every production cluster runs, and a restore procedure written against SQLite would not apply to any cluster this company will run |
 | `--node-ip=192.168.56.11` | **The multi-NIC trap.** Left alone, K3s picks the IP on the interface holding the default route — `enp0s3` at `10.0.2.15`, which is identical on every node. All nodes would register under one address |
 | `--advertise-address` | What the apiserver tells in-cluster clients to come back to. Visible afterwards in the `kubernetes` Service's EndpointSlice |
 | `--tls-san=192.168.56.11` | Adds that IP to the API server certificate so kubectl does not reject it for a name mismatch |

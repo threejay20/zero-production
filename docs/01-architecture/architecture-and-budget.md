@@ -551,7 +551,7 @@ measurement the first time the component runs.
 | Alertmanager | 37 MB | 38 MB | |
 | node-exporter, per node | 17 and 15 MB | 14 and 15 MB | |
 
-**The lesson from the Prometheus row: a component measured once has been measured once.**
+**The rule from the Prometheus row: a component measured once has been measured once.**
 Every other figure in this document is a single reading taken shortly after installation,
 which is exactly when a data-storing component is at its cheapest.
 
@@ -619,7 +619,7 @@ an estimate that did not include three of the seven pods, which looks like luck 
 mostly is. Grafana being three times its estimate was cancelled out by Alertmanager
 being under and by two components that were never counted at all.
 
-The transferable lesson: **budget by pod, not by product name.** Three of the seven
+The rule: **budget by pod, not by product name.** Three of the seven
 things running here were invisible to the estimate because the estimate was a list of
 products and the cluster schedules pods. A quick `kubectl get pods -n <namespace>` after
 any install, compared against what was budgeted, catches this in seconds.
@@ -718,28 +718,29 @@ improves when you measure it is not being measured.
    host at 1.53 GB against a 1.5 GB rule, so the rule is **not** breached, but there is
    nothing left to give either. The option is closed because it is exhausted, not because
    it was overdrawn.
-2. **Run profiles one at a time**, which is what the profile mechanism is for and
-   which teaches the constraint honestly. This is now the only option that costs
-   nothing, and the security profile is the first thing it applies to.
+2. **Run profiles one at a time**, which is what the profile mechanism is for and which
+   is the honest way to live inside the constraint. This is now the only option that
+   costs nothing, and the security profile is the first thing it applies to.
 3. ~~**Buy RAM.**~~ **Ruled out 2026-09-15, deliberately and for the life of this
    project.**
 
    This was briefly recommended on the strength of the control plane restart, reasoning
-   that the constraint had stopped teaching and started costing. **That reasoning was
-   wrong, and the outage is the evidence against it rather than for it.** The incident
-   produced a root cause found from evidence, two hypotheses eliminated by looking, and
-   a postmortem with seven actions. None of that exists in a lab with enough memory.
+   that the constraint had stopped being productive and started causing outages. **That
+   reasoning was wrong, and the outage is the evidence against it rather than for it.**
+   The incident produced a root cause found from evidence, two hypotheses eliminated by
+   looking, and a postmortem with seven actions. **A platform with slack absorbs that
+   same event silently and leaves the capacity model wrong.**
 
-   The decision stands: this platform is built inside 16 GB. "I made it fit and I can
-   tell you what every component costs" is a stronger claim than "I bought more", and it
-   is the claim this entire document exists to support. Recorded as a decision rather
-   than left as a preference, so the next uncomfortable afternoon does not quietly
-   reopen it.
+   The decision stands: this platform is built inside 16 GB. Every component in this
+   document carries a measured cost because there was never room to guess, and that
+   discipline is the output rather than a side effect of the limit. Recorded as a
+   decision rather than left as a preference, so the next uncomfortable afternoon does
+   not quietly reopen it.
 
-   **What would legitimately reopen it:** the constraint blocking a skill that cannot be
-   demonstrated any other way. Not being able to run two profiles at once is
-   inconvenience. Not being able to demonstrate a StatefulSet database at all would be
-   the other thing.
+   **What would legitimately reopen it:** the constraint blocking a capability the
+   platform genuinely needs. Not being able to run two profiles at once is
+   inconvenience. Not being able to run a StatefulSet database at all would be the other
+   thing.
 
 **The host safety rule**, stated so it is not re-derived every time: leave at least
 1.5 GB available on the host with the virtual machines running. Below that Windows
@@ -803,7 +804,7 @@ Rules that follow from this section:
 | Load balancing | ALB, multi-AZ, its own scaling | ingress-nginx on a node | **Partially real.** L7 routing is genuine. Cross-AZ distribution is not |
 | Database HA | RDS Multi-AZ, synchronous standby, automatic failover | Postgres StatefulSet, one replica | **Simulated.** We can practise failover with an operator, but both copies are on one disk |
 | Object storage | S3, 11 nines durability | MinIO, one node | **Simulated.** API compatible, durability is one disk |
-| Secrets | Secrets Manager + IRSA | Vault + Kubernetes auth | **Real mechanism, simulated scale.** The auth flow genuinely teaches IRSA thinking |
+| Secrets | Secrets Manager + IRSA | Vault + Kubernetes auth | **Real mechanism, simulated scale.** The auth flow is the same shape as a pod identity |
 | Autoscaling pods | HPA on EKS | HPA on K3s | **Real.** Identical controller, identical behaviour |
 | Autoscaling nodes | Cluster Autoscaler adds EC2 | Nothing. The laptop is the laptop | **Not possible.** Concept taught, never demonstrated |
 | Failure domains | 3 AZs, separate buildings and power | 2 VMs, one motherboard | **Not possible** |
