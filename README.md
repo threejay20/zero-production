@@ -74,7 +74,7 @@ terraform/
 kubernetes/          manifests
 helm/                chart values
 scripts/             backup and fault-injection scripts
-assignments/         phase-by-phase work records
+sprints/             phase-by-phase work records
 PROGRESS.md          platform capability tracker, including known gaps
 ```
 
