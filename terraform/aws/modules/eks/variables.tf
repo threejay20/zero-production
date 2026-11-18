@@ -52,3 +52,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "load_balancer_controller_version" {
+  description = "Controller release whose published permission list is vendored in policies/. Change this and the JSON file together."
+  type        = string
+  default     = "v2.14.1"
+}
