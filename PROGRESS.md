@@ -1,7 +1,8 @@
-# Master progress tracker
+# Platform capability tracker
 
 Legend: `[ ]` not started, `[~]` in progress, `[x]` complete and demonstrated.
-A box is only ticked when I have **demonstrated** the skill, not when I have read about it.
+A box is ticked only when the capability has been **demonstrated in the running system**,
+not when it has been configured.
 
 Last updated: 2026-11-17, end of Sprint 12.
 
@@ -97,13 +98,6 @@ through them. ADR-0017 to ADR-0021.
 Backups are taken and verified. **No restore has ever been attempted**, so disaster
 recovery, RPO and RTO stay empty. A backup nobody has restored from is a hypothesis.
 
-## CAREER
-```
-[ ] AWS interviews            [ ] Kubernetes interviews  [ ] Terraform interviews
-[ ] Linux interviews          [ ] System design          [ ] Incident interviews
-[ ] Architecture interviews   [ ] Behavioral interviews  [ ] Portfolio completed
-```
-
 ## Evidence for the ticked boxes
 
 A tick without evidence is a claim. These are the demonstrations behind them.
@@ -169,7 +163,6 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-09-30 | **Helm merges some settings and replaces others**, and the difference broke the first Alertmanager configuration. Name-and-value settings merge with the chart's defaults, so a hidden sub-route sending `Watchdog` to a receiver called `null` survived. Lists are replaced outright, so our `receivers` list deleted that same `null` receiver. The result referenced a receiver that no longer existed. **`helm upgrade` reported `STATUS: deployed` both times**, which means "I applied what I understood", not "I did what you meant". The Operator rejecting the config and keeping the previous working one is the system behaving correctly |
 | 2026-09-30 | **A secret can exist and contain nothing.** The first sealed mail password encrypted an empty string, because the value was typed at the wrong prompt. `kubectl get secret` showed `DATA 1`, which only means one key exists and says nothing about whether it holds anything. Nothing warned until Alertmanager tried to log in and had nothing to send. Rule added: check the length of a value before sealing it |
 | 2026-09-30 | **A test that passes may have travelled the wrong path.** Checking that a pod could reach Gmail on port 587 in plain text proved nothing about what Alertmanager actually does, which is switch immediately to an encrypted connection. That switch was the exact step that had already been seen to hang on port 465. The same shape as the redirect probe staying green during an outage: **a check tells you the truth about the path it travels and nothing about any other path**, observed twice in one day in unrelated places |
-| 2026-09-30 | **The teaching in this project had drifted into dense, allusive prose that sounded expert and taught badly**, to the point where commands were being run without being understood. That is the copy-paste course the brief explicitly forbids. Corrected mid-session: every new idea now gets a plain-language explanation with a comparison before any command, and each piece of work ends with an explain-it-back in the user's own words |
 | 2026-10-26 | **Nothing warned before a container was killed, only after.** Every alert in the cluster watched machines, and the machine had 650MB spare while Grafana died at 97 percent of its own ceiling. The one rule that eventually spoke, about a pod restarting repeatedly, fires after the container is already dying. Two rules added watching each container against its own limit, at 75 and 90 percent. **A container near its ceiling and a node near its ceiling are different problems with different fixes**, and this project had alerts for only one of them |
 | 2026-10-26 | **Every action from the 2026-09-15 postmortem is now closed, six weeks late.** Two of them, the node memory alert and the control plane restart alert, sat unstarted the entire time while the cluster ran without the warnings they describe. A second memory incident happened in the gap, for a different reason. **A postmortem with open actions is a record of what you meant to do** |
 | 2026-10-26 | **A limit was set below a measurement recorded in the same file on the same day, and sat there for six weeks.** Grafana was capped at 256Mi while ADR-0015 recorded it at 381Mi. On 2026-10-26 it was killed five times in seventy minutes, every nine minutes, the moment somebody actually opened the interface. **It was never the machine running short:** zp-w-1 had 650MB spare throughout. `OOMKilled` means a container crossed a ceiling we set, which is the opposite problem to node pressure and has the opposite fix. Limit raised to 512Mi, request corrected from 96Mi to 256Mi. See `docs/postmortems/2026-10-26-grafana-oomkilled.md` |
@@ -274,8 +267,7 @@ built, nothing spent; the floor if switched on would be about 810 USD a month. A
 
 **Next:** the pieces the platform still lacks: an autoscaler, identities for pods, the
 load balancer, and object storage for clock-in photos. The restore test remains
-deliberately deferred and is still the largest open risk in the project. The first
-technical interview, which the brief asks for after every major phase, has never been run.
+deliberately deferred and is still the largest open risk in the project.
 
 **Known gaps, carried forward:**
 

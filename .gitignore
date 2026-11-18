@@ -85,3 +85,12 @@ desktop.ini
 *.tfstate.*
 tfplan
 *.tfplan
+
+# --- Private working notes, never published ---
+#
+# Anything in .private/ stays on this machine. It holds the plain-language
+# companion to docs/decisions/, written for preparing to defend these choices
+# out loud. The records themselves are the work product; this is scaffolding.
+#
+# Check before committing:  git check-ignore -v .private/anything.md
+.private/
