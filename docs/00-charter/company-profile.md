@@ -120,4 +120,4 @@ This is what I was hired into.
 * **Access:** four people hold the root SSH key. One of them left the company in June.
 * **Last incident:** 22 July, 4 hours 12 minutes of downtime during Monday morning clock-in. Root cause never determined. The disk had filled up. No postmortem was written.
 
-Read that list again. It is not a joke setup, it is what an actual pre-Seed product genuinely looks like, and every single line of it is an assignment waiting to happen.
+Read that list again. It is not a joke setup, it is what an actual pre-Seed product genuinely looks like, and every line of it is a failure waiting for a bad day.
