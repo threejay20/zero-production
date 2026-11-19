@@ -1,0 +1,28 @@
+# Rendered by Terraform, which is why this file ends .tftpl rather than .yaml.
+# Terraform substitutes its markers anywhere in the file, including inside what
+# YAML would call a comment, because it does not know this is YAML.
+
+clusterName: ${cluster_name}
+region: ${region}
+vpcId: ${vpc_id}
+
+# ADR-0022's pod identity association names this exact service account. If the
+# two names ever drift apart the pod does not fail: it falls through to the
+# worker's role and is refused by AWS with a permissions error.
+serviceAccount:
+  create: true
+  name: aws-load-balancer-controller
+
+# Stated rather than inherited. Every Ingress in the cluster depends on this one
+# controller, and ADR-0010 records the single Traefik replica in the lab as the
+# weakest part of that decision. Not repeating it here.
+replicaCount: 2
+
+# ADR-0009. The chart sets requests already; these are stated so the figure is
+# a decision rather than someone else's default.
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    memory: 256Mi

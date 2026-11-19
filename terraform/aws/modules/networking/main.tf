@@ -27,7 +27,13 @@ resource "aws_subnet" "private" {
   cidr_block        = cidrsubnet(var.vpc_cidr, 4, count.index)
   availability_zone = local.azs[count.index]
 
-  tags = merge(var.tags, { Name = "${var.name}-private-${local.azs[count.index]}", Tier = "private" })
+  # internal-elb is the same mechanism as below, for load balancers that stay
+  # inside the network.
+  tags = merge(var.tags, {
+    Name                              = "${var.name}-private-${local.azs[count.index]}"
+    Tier                              = "private"
+    "kubernetes.io/role/internal-elb" = "1"
+  })
 }
 
 # Public: /24 slices from 48, the first free space after the private block.
@@ -38,11 +44,19 @@ resource "aws_subnet" "public" {
   cidr_block        = cidrsubnet(var.vpc_cidr, 8, 48 + count.index)
   availability_zone = local.azs[count.index]
 
-  tags = merge(var.tags, { Name = "${var.name}-public-${local.azs[count.index]}", Tier = "public" })
+  # The load balancer controller finds its subnets by reading this tag. Nothing
+  # in Terraform tells it, so removing this breaks load balancer creation and a
+  # plan still reports no changes. See ADR-0023.
+  tags = merge(var.tags, {
+    Name                     = "${var.name}-public-${local.azs[count.index]}"
+    Tier                     = "public"
+    "kubernetes.io/role/elb" = "1"
+  })
 }
 
 # Database: /24 slices from 64. Separate so the database can be walled off
-# from the application tier by network rule.
+# from the application tier by network rule. Deliberately carries neither role
+# tag, so no load balancer can ever be placed here.
 resource "aws_subnet" "database" {
   count = var.az_count
 
