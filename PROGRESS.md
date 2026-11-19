@@ -12,7 +12,7 @@ Last updated: 2026-11-17, end of Sprint 12.
 [x] Technical requirements
 [x] Non-functional requirements
 [~] Architecture                     homelab measured and corrected, AWS network, EKS and database written as Terraform, rest still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0021 written
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0023 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
@@ -46,9 +46,17 @@ Last updated: 2026-11-17, end of Sprint 12.
 ```
 Terraform v1.17.0 owns all five Helm releases, adopted rather than rebuilt, with no pod
 restarted. State lives in S3 with versioning and locking, not on the laptop. The AWS
-network exists as one module called by three environments, planned against a real account
-and never applied. Environments stay at in progress because nothing has ever been promoted
-through them. ADR-0017 to ADR-0021.
+reference architecture is four modules called by three environments, planned against a
+real account and never applied: 37 resources for development and staging, 48 for
+production. Environments stay at in progress because nothing has ever been promoted
+through them. ADR-0017 to ADR-0023.
+
+The AWS side is now two layers. `terraform/aws/environments/` builds the network, cluster
+and database. `terraform/aws/platform/` installs the load balancer controller into a
+cluster that already exists, with its own state and its own apply, because a provider
+cannot be configured from a cluster the same run is still creating. **The platform layer
+is the first thing in this repository that cannot be checked with a plan**, since its data
+sources read a cluster that has never been built. `terraform validate` is all it gets.
 
 ## KUBERNETES
 ```
@@ -265,9 +273,22 @@ and held by AWS and has never been seen by Terraform or a person. Only things we
 cluster's badge may connect. 107 resources planned across the three environments, none
 built, nothing spent; the floor if switched on would be about 810 USD a month. ADR-0021.
 
-**Next:** the pieces the platform still lacks: an autoscaler, identities for pods, the
-load balancer, and object storage for clock-in photos. The restore test remains
-deliberately deferred and is still the largest open risk in the project.
+Pods can now hold their own AWS permissions rather than borrowing the machine's. The load
+balancer controller is the first to get them, with the permission list the controller
+project publishes rather than one written here, bounded by tags so it may only alter what
+it created. Revoking a pod's access is deleting one small resource, not rewriting a policy.
+ADR-0022.
+
+The subnets the controller looks for are tagged, and the controller itself is installed
+from a second Terraform configuration that runs after the cluster exists. 122 resources
+planned across the three environments, none built, nothing spent. **The platform layer is
+the only thing here that has never been through a plan**, because its data sources read a
+cluster that has never been built. ADR-0023.
+
+**Next:** an autoscaler, so the worker count actually moves between its minimum and
+maximum. Object storage for clock-in photos, which is the second user of pod identities.
+Then DNS and certificates, which are the two gaps left in the request path. The restore
+test remains deliberately deferred and is still the largest open risk in the project.
 
 **Known gaps, carried forward:**
 
@@ -450,3 +471,22 @@ deliberately deferred and is still the largest open risk in the project.
     SSD. Encryption has been deferred until a copy actually leaves the laptop, on the
     grounds that encrypting a file that never moves protects against nothing that is not
     already lost.
+46. **The platform layer cannot be verified by a plan.** Everything else under
+    `terraform/aws/` was checked against a real account. This one fails at
+    `data.aws_eks_cluster`, because it reads a cluster that has never existed, so
+    `terraform validate` is the only check available. Validate reads grammar and knows
+    nothing about whether the values are right. **Two levels of confidence now exist in
+    this repository and they must not be described as one.** ADR-0023.
+47. **A subnet tag is a dependency Terraform cannot see.** The load balancer controller
+    finds its subnets by reading `kubernetes.io/role/elb` at runtime. Remove that tag and
+    `terraform plan` reports no changes while load balancers silently stop being created.
+    `depends_on` cannot express it and neither can anything else. ADR-0023.
+48. **Three things must move together when the controller is upgraded**: the Helm chart
+    version, the vendored IAM policy JSON pinned to v2.14.1, and
+    `load_balancer_controller_version` in the eks module. Nothing enforces it, and a
+    mismatch appears as one API call failing at an unpredictable moment. ADR-0022,
+    ADR-0023.
+49. **The two AWS layers have an order and nothing enforces it.** Applying
+    `terraform/aws/platform/` before `terraform/aws/environments/` fails at the data
+    source, which is at least loud. Nothing records the order except ADR-0023 and this
+    line.
