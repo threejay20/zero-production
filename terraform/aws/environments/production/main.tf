@@ -83,3 +83,10 @@ module "database" {
   # Two full payroll cycles plus room to investigate.
   backup_retention_days = 35
 }
+
+module "karpenter" {
+  source = "../../modules/karpenter"
+
+  name                      = "kavira-production"
+  cluster_security_group_id = module.eks.cluster_security_group_id
+}

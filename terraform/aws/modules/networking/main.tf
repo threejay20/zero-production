@@ -27,12 +27,17 @@ resource "aws_subnet" "private" {
   cidr_block        = cidrsubnet(var.vpc_cidr, 4, count.index)
   availability_zone = local.azs[count.index]
 
-  # internal-elb is the same mechanism as below, for load balancers that stay
-  # inside the network.
+  # Two tag-discovery mechanisms, both read at runtime by software Terraform
+  # does not manage. internal-elb is where internal load balancers may go.
+  # karpenter.sh/discovery is where Karpenter may launch nodes, and its value
+  # must equal the cluster name. This module has no concept of a cluster; it
+  # works because the environment passes the same name to both modules, and
+  # nothing enforces that. See ADR-0024.
   tags = merge(var.tags, {
     Name                              = "${var.name}-private-${local.azs[count.index]}"
     Tier                              = "private"
     "kubernetes.io/role/internal-elb" = "1"
+    "karpenter.sh/discovery"          = var.name
   })
 }
 

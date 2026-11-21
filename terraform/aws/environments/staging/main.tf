@@ -77,3 +77,10 @@ module "database" {
   # Shorter retention than production.
   backup_retention_days = 2
 }
+
+module "karpenter" {
+  source = "../../modules/karpenter"
+
+  name                      = "kavira-staging"
+  cluster_security_group_id = module.eks.cluster_security_group_id
+}

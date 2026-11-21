@@ -73,3 +73,10 @@ module "database" {
   multi_az              = false
   backup_retention_days = 2
 }
+
+module "karpenter" {
+  source = "../../modules/karpenter"
+
+  name                      = "kavira-development"
+  cluster_security_group_id = module.eks.cluster_security_group_id
+}
