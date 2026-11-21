@@ -1,6 +1,6 @@
 # ADR-0020. Kubernetes on AWS: what we rent and what we still run
 
-**Status:** Accepted
+**Status:** Accepted, amended by ADR-0024
 **Decided:** 2026-11-13
 **Related:** ADR-0006 (Kubernetes distribution), ADR-0017 (Terraform and who owns what), ADR-0019 (AWS network)
 **See also:** `docs/postmortems/2026-09-15-control-plane-restart.md`
@@ -106,7 +106,9 @@ not confirm that workers join or that pods start.
 
 **A plan does not check that a version exists.** That was checked separately by asking AWS.
 
-**There is no autoscaler.** The node group has a minimum and a maximum and nothing moves
+**There is no autoscaler.** *(Answered by ADR-0024, which chose Karpenter and changes the
+node group from "the workers" to a small floor that holds the system components. Not yet
+built, so the paragraph below is still true in practice.)* The node group has a minimum and a maximum and nothing moves
 the count between them, so the cluster stays at the minimum.
 
 **Pods have no identities of their own.** Every pod on a worker shares that worker's role.
