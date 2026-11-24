@@ -81,6 +81,19 @@ module "database" {
 module "karpenter" {
   source = "../../modules/karpenter"
 
-  name                      = "kavira-staging"
+  name = "kavira-staging"
+
+  # Same text as name, but arriving as a reference, so that Terraform will not
+  # try to bind the controller's identity before the cluster exists.
+  cluster_name = module.eks.cluster_name
+
+  # Written into the controller's permission lists, which bound nearly every
+  # action to one region. Repeated here rather than read from the provider,
+  # because a module cannot see the provider's own settings.
+  region = "us-west-2"
+
   cluster_security_group_id = module.eks.cluster_security_group_id
+
+  # The only role Karpenter may hand to a machine it starts.
+  node_role_arn = module.eks.node_role_arn
 }

@@ -75,13 +75,26 @@ resource "aws_iam_role" "node" {
   tags = var.tags
 }
 
-# WHAT the worker badge allows. Three permission lists: join the cluster, give
-# pods real addresses from the subnet, and pull container images.
+# WHAT the worker badge allows. Four permission lists: join the cluster, give
+# pods real addresses from the subnet, pull container images, and accept a
+# connection from Systems Manager.
+#
+# The last one is how an engineer gets a shell on a worker. It replaces SSH:
+# no port open, no key to lose, no bastion host to run, and the session is
+# recorded against the person who opened it. Karpenter's nodes wear this same
+# role, which is why it is added here rather than in that module, and being
+# able to get onto a node at all is one of the things ADR-0024 chose over EKS
+# Auto Mode.
+#
+# AWS's own Karpenter template uses AmazonEC2ContainerRegistryPullOnly here
+# rather than ReadOnly. ReadOnly stays, from ADR-0020, so that one change does
+# not ride along with another; narrowing it is a separate decision.
 resource "aws_iam_role_policy_attachment" "node" {
   for_each = toset([
     "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy",
     "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy",
     "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
+    "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
   ])
 
   role       = aws_iam_role.node.name

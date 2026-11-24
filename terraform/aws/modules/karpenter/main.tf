@@ -1,6 +1,6 @@
 # What Karpenter needs from AWS. The controller itself lives in the platform
 # layer, because it is a Helm release into a cluster that must already exist.
-# See ADR-0024.
+# See ADR-0024. Its permissions are in iam.tf, next to this file.
 
 # EKS creates this security group, not us, so nothing of ours manages its tags
 # and aws_ec2_tag has no second owner to fight. That is the difference from
@@ -26,19 +26,44 @@ resource "aws_sqs_queue" "interruption" {
   tags = merge(var.tags, { Name = "${var.name}-karpenter" })
 }
 
+# Who may put messages in this queue, and who may not.
+#
+# The first statement is the point of the queue: EventBridge is allowed to
+# send. The second is the part that is easy to leave out. A queue policy
+# allowing one thing does not forbid everything else, because other grants can
+# exist elsewhere, in an IAM role or a policy added later. This statement is an
+# explicit Deny on any use of the queue that did not arrive over TLS, and in
+# IAM an explicit Deny cannot be overridden by any Allow anywhere. It costs
+# nothing and it closes a door that cannot be reopened by accident.
 resource "aws_sqs_queue_policy" "interruption" {
   queue_url = aws_sqs_queue.interruption.url
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      Principal = {
-        Service = ["events.amazonaws.com", "sqs.amazonaws.com"]
-      }
-      Action   = "sqs:SendMessage"
-      Resource = aws_sqs_queue.interruption.arn
-    }]
+    Id      = "EC2InterruptionPolicy"
+    Statement = [
+      {
+        Sid    = "AllowEventBridgeToSend"
+        Effect = "Allow"
+        Principal = {
+          Service = ["events.amazonaws.com", "sqs.amazonaws.com"]
+        }
+        Action   = "sqs:SendMessage"
+        Resource = aws_sqs_queue.interruption.arn
+      },
+      {
+        Sid       = "DenyHTTP"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "sqs:*"
+        Resource  = aws_sqs_queue.interruption.arn
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      },
+    ]
   })
 }
 
