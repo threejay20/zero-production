@@ -50,8 +50,22 @@ module "eks" {
   # The cluster goes in the private subnets the network module built.
   subnet_ids = module.networking.private_subnet_ids
 
+  # This group no longer runs the application. Karpenter creates nodes for that.
+  # What is left here is the platform's own components, which have to exist
+  # before Karpenter can do anything: Karpenter itself, CoreDNS and the load
+  # balancer controller. See ADR-0024.
+  #
+  # Three, one per zone. Not because the work needs three machines, it does not,
+  # but because this is the only group in the cluster that nothing else can
+  # rescue. Karpenter replaces a failed application node; nothing replaces the
+  # node Karpenter is running on. Three means losing a whole zone leaves two
+  # survivors and the cluster can still heal itself.
+  #
+  # The maximum of four exists so a replacement can start before a sick machine
+  # is removed. It is not headroom for traffic. This group does not grow with
+  # load any more.
   node_min_size = 3
-  node_max_size = 9
+  node_max_size = 4
 
   # Stand-in range reserved for documentation. In a real company this would be
   # the address the VPN or office comes out of.

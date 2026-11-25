@@ -48,8 +48,17 @@ module "eks" {
   # The cluster goes in the private subnets the network module built.
   subnet_ids = module.networking.private_subnet_ids
 
+  # This group no longer runs the application. Karpenter creates nodes for that.
+  # What is left here is the platform's own components, which have to exist
+  # before Karpenter can do anything: Karpenter itself, CoreDNS and the load
+  # balancer controller. See ADR-0024.
+  #
+  # One node, accepting that losing it strands this cluster until someone
+  # rebuilds the node group by hand. That is a deliberate trade for a
+  # development cluster nothing depends on. Production is sized differently and
+  # the reasoning is recorded there.
   node_min_size = 1
-  node_max_size = 3
+  node_max_size = 2
 
 
   # Placeholder for corporate office or VPN egress CIDR (203.0.113.0/24 is a TEST-3 documentation network reserved worldwide)
