@@ -1,0 +1,46 @@
+# The machine template. What a node IS: which image, which role, which subnets,
+# which security groups.
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: {{ .Values.nodeClassName }}
+spec:
+  # The role by NAME, not by its full identifier. Karpenter builds the instance
+  # profile around it itself, which is why modules/eks exports both forms.
+  role: {{ .Values.nodeRoleName | quote }}
+
+  # Required whenever the image is chosen by identifier rather than by alias.
+  # It does not pick the image; it decides how the start-up script and the disk
+  # layout are written.
+  amiFamily: AL2023
+
+  # A specific image, read by Terraform from the parameter AWS publishes for
+  # the recommended EKS image at this cluster's Kubernetes version.
+  #
+  # This is what makes patching visible. When AWS publishes a new image, the
+  # next terraform plan shows the identifier changing, somebody reads it, and
+  # applying it is what rolls the nodes. Patches arrive on their own; the
+  # moment they land is still chosen by a person.
+  amiSelectorTerms:
+    - id: {{ .Values.amiId | quote }}
+
+  # Karpenter finds subnets and security groups by tag, not by identifier.
+  # These tags are applied in modules/networking and modules/karpenter. Remove
+  # one and terraform plan reports no changes while Karpenter quietly stops
+  # being able to place a node. See ADR-0023.
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: {{ .Values.clusterName | quote }}
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: {{ .Values.clusterName | quote }}
+
+  # Karpenter creates these machines, not Terraform, so the provider's
+  # default_tags never reach them. Without this block the only instances in the
+  # account with no Project or Environment tag would be the ones that appear
+  # and disappear on their own, which is exactly the set you want to be able to
+  # find on a cost report.
+  tags:
+    Project: zero-production
+    Environment: {{ .Values.environment | quote }}
+    ManagedBy: karpenter

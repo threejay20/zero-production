@@ -1,0 +1,11 @@
+# Every value here is supplied by Terraform. The defaults are empty on purpose:
+# a missing value should produce an obviously broken object rather than a
+# plausible one built from someone else's guess.
+clusterName: ""
+environment: ""
+nodeClassName: default
+nodeRoleName: ""
+amiId: ""
+consolidateAfter: ""
+expireAfter: ""
+nodePools: []

@@ -1,0 +1,47 @@
+# Rendered by Terraform, which is why this file ends .tftpl rather than .yaml.
+# Terraform substitutes its markers anywhere in the file, including inside what
+# YAML would call a comment, because it does not know this is YAML.
+
+settings:
+  clusterName: ${cluster_name}
+
+  # Without this, the chart disables interruption handling entirely and the
+  # queue, the five EventBridge rules and the permission list in
+  # modules/karpenter are all built and never read. The controller would then
+  # find out a node is gone when it stops answering, which on a reclaimed Spot
+  # machine means roughly two minutes of warning thrown away.
+  interruptionQueue: ${interruption_queue}
+
+# The chart defaults this to an empty string and then generates a name. The
+# pod identity association in modules/karpenter names this exact service
+# account, so the name is stated rather than generated. If the two ever drift
+# apart the pod does not fail: it falls through to the worker's role and is
+# refused by AWS with a permissions error that says nothing about the cause.
+serviceAccount:
+  create: true
+  name: karpenter
+
+# Two, which is also the chart's default. Stated because it is a decision:
+# nothing in this cluster can create a node while the controller is down, and
+# the controller is the one component nothing else can replace.
+#
+# The chart already spreads these two across zones and refuses to place them on
+# a node Karpenter manages, so the node group in modules/eks is what they land
+# on. Three nodes in three zones in production exists for this.
+replicas: 2
+
+controller:
+  # ADR-0009. The chart deliberately ships no resource figures, so these are
+  # entirely ours. The requests are the figures AWS publishes in its own
+  # install guide and are not measured against Kavira's load; the first real
+  # scaling exercise should replace them.
+  #
+  # No CPU limit, following the load balancer controller: a CPU limit throttles
+  # rather than protects, and a controller that is slow to react to pending
+  # pods is a controller that is not doing its job during a shift change.
+  resources:
+    requests:
+      cpu: 1
+      memory: 1Gi
+    limits:
+      memory: 1Gi

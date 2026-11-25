@@ -1,0 +1,74 @@
+# The rulebook. What Karpenter is ALLOWED to build, and when it may take a node
+# away again.
+#
+# Where there is more than one pool, Karpenter builds from the highest weight
+# first and falls back to a lower one when that pool cannot be used, including
+# when its cpu limit is reached. That is how "baseline on demand, spikes on
+# spot" is expressed: the on-demand pool's limit is the line between the two.
+{{- range .Values.nodePools }}
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: {{ .name }}
+spec:
+  weight: {{ .weight }}
+
+  # The ceiling for this pool, in processors. Also a cost ceiling: nothing in
+  # Karpenter stops it building machines until it runs into this.
+  limits:
+    cpu: {{ .cpuLimit | quote }}
+
+  disruption:
+    # Remove nodes that are empty, and repack nodes that are only partly used.
+    consolidationPolicy: WhenEmptyOrUnderutilized
+
+    # How long a node must look like that before Karpenter acts. Long enough to
+    # ignore a dip in the middle of a shift change, short enough that the spike
+    # machines do not outlive the spike by much. The chart default is 0s, which
+    # would have Karpenter reacting to every momentary lull.
+    consolidateAfter: {{ $.Values.consolidateAfter | quote }}
+
+  template:
+    spec:
+      # Nodes are replaced on this schedule even when nothing is wrong, so that
+      # no machine in the fleet is older than this. A node that never restarts
+      # is a node whose patches, kernel and drift from the template nobody has
+      # checked in months.
+      expireAfter: {{ $.Values.expireAfter | quote }}
+
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: {{ $.Values.nodeClassName }}
+
+      requirements:
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+
+        - key: kubernetes.io/os
+          operator: In
+          values: ["linux"]
+
+        # One capacity type per pool, deliberately. A pool offered both would
+        # simply take whichever is cheaper, which is spot, for everything.
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: [{{ .capacityType | quote }}]
+
+        # General purpose, compute and memory families. Wide enough that
+        # Karpenter has somewhere to go when one family is short during a
+        # spike, narrow enough to exclude the specialised and expensive ones.
+        - key: karpenter.k8s.aws/instance-category
+          operator: In
+          values: ["c", "m", "r"]
+
+        # Two to eight processors. Smaller machines spend too much of
+        # themselves on the agents every node has to run; larger ones make one
+        # failure take too much of Kavira with it. Written as a list because
+        # that is the form the documentation supports for this key.
+        - key: karpenter.k8s.aws/instance-cpu
+          operator: In
+          values: ["2", "4", "8"]
+{{- end }}

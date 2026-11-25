@@ -66,3 +66,55 @@ module "load_balancer_controller" {
   region       = local.region
   vpc_id       = data.aws_eks_cluster.this.vpc_config[0].vpc_id
 }
+
+module "karpenter_controller" {
+  source = "../../modules/karpenter-controller"
+
+  cluster_name = local.cluster_name
+
+  # Rebuilt from the cluster name rather than read from the module that created
+  # it, because that module is in the OTHER Terraform state and this layer
+  # cannot reach across. The queue's real name is set in modules/karpenter as
+  # "<cluster name>-karpenter"; change it there and this silently stops
+  # matching, at which point Karpenter runs with interruption handling quietly
+  # disabled. A remote state backend would turn this into a reference. Until
+  # there is one, this is a duplicated string and it is written down as such.
+  interruption_queue_name = "${local.cluster_name}-karpenter"
+}
+
+# The image AWS currently recommends for this cluster's Kubernetes version.
+# Read here rather than written down, so that a newly published image shows up
+# as a change in the next plan. Reading it does not apply it; applying does.
+data "aws_ssm_parameter" "node_ami" {
+  name = "/aws/service/eks/optimized-ami/${data.aws_eks_cluster.this.version}/amazon-linux-2023/x86_64/standard/recommended/image_id"
+}
+
+module "karpenter_capacity" {
+  source = "../../modules/karpenter-capacity"
+
+  cluster_name = local.cluster_name
+  environment  = "development"
+
+  # Rebuilt from the cluster name for the same reason as the queue above: the
+  # module that created this role is in the other Terraform state.
+  node_role_name = "${local.cluster_name}-eks-node"
+
+  node_ami_id = data.aws_ssm_parameter.node_ami.value
+
+  node_pools = [
+    # One pool, spot only. Chosen deliberately: a reclaimed node in development
+    # is a free rehearsal for the node replacements production performs on
+    # itself anyway, and it is the only place that rehearsal is cheap.
+    {
+      name          = "default"
+      weight        = 10
+      capacity_type = "spot"
+      cpu_limit     = "16"
+    },
+  ]
+
+  # Nothing below references the controller, so the order is stated. Without
+  # this, Terraform is free to install these objects before the chart that
+  # teaches the cluster what they are.
+  depends_on = [module.karpenter_controller]
+}

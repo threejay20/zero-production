@@ -260,8 +260,8 @@ settings, called by production (10.20.0.0/16, three zones, three NAT gateways), 
 gateway). ADR-0019.
 
 On top of each network sits an EKS cluster: a control plane run by AWS on Kubernetes 1.36,
-and a group of workers that are ours, between 3 and 9 in production, 1 and 2 in staging,
-1 and 3 in development. The cluster's API is reachable privately by the workers and
+and a group of workers that are ours, between 3 and 4 in production, 1 and 2 in staging,
+1 and 2 in development. The cluster's API is reachable privately by the workers and
 publicly only from a listed address range. Ninety-five resources planned across the three
 environments, none built, nothing spent. If switched on, the floor would be about 684 USD
 a month. ADR-0020.
@@ -285,10 +285,27 @@ planned across the three environments, none built, nothing spent. **The platform
 the only thing here that has never been through a plan**, because its data sources read a
 cluster that has never been built. ADR-0023.
 
-**Next:** an autoscaler, so the worker count actually moves between its minimum and
-maximum. Object storage for clock-in photos, which is the second user of pod identities.
-Then DNS and certificates, which are the two gaps left in the request path. The restore
-test remains deliberately deferred and is still the largest open risk in the project.
+The cluster can now create its own machines. Karpenter watches for pods that cannot be
+placed and starts a machine that fits, in under a minute rather than the three to five an
+Auto Scaling group takes to do the same thing. It may choose two, four or eight processor
+machines from three instance families, and it is given two pools to build from in
+production: on-demand up to 32 processors for the steady traffic, then Spot above that for
+the shift-change overflow. Development gets Spot alone, deliberately, so that a node being
+reclaimed is a routine event somewhere it costs nothing.
+
+That changed the job of the node group underneath. Karpenter cannot create the machine it
+is running on, so those workers stopped being where the application runs and became the
+floor that holds Karpenter, CoreDNS and the load balancer controller. Production runs
+three of them, one per zone, sized by how many machines can fail before the cluster can no
+longer repair itself rather than by how much work they do. 206 resources planned across
+the three environments, none built, nothing spent. ADR-0024, ADR-0025.
+
+**Next:** object storage for clock-in photos, which is the second user of pod identities.
+Then DNS and certificates, which are the two gaps left in the request path. Before any of
+that, the three things that make a pod safe to move, because the platform now moves pods
+on purpose several times a day and nothing protects a clock-in while it happens. The
+restore test remains deliberately deferred and is still the largest open risk in the
+project.
 
 **Known gaps, carried forward:**
 
@@ -490,3 +507,43 @@ test remains deliberately deferred and is still the largest open risk in the pro
     `terraform/aws/platform/` before `terraform/aws/environments/` fails at the data
     source, which is at least loud. Nothing records the order except ADR-0023 and this
     line.
+
+50. **Nothing protects an in-flight request when a pod is stopped.** ShiftPilot has no
+    graceful shutdown, no readiness probe and no PodDisruptionBudget. This was assumed to
+    be a Spot problem and is not: consolidation, node expiry and upgrades all move pods on
+    on-demand machines just as readily. Until all three exist, every consolidation is an
+    unprotected move, which is the reason the consolidation delay is set at five minutes
+    rather than lower. ADR-0009, ADR-0025.
+51. **The node group is not tainted.** Nothing stops application pods being scheduled onto
+    the three machines reserved for platform components, so a busy deployment can fill the
+    floor that Karpenter itself has to stand on. The Karpenter chart already tolerates
+    `CriticalAddonsOnly`; nothing applies it. ADR-0024.
+52. **The node group's machine type was sized for a job it no longer has.** `t3.large` was
+    chosen when those workers carried the application. They now hold three small
+    controllers. The size has not been revisited and is being paid for three times over in
+    production. ADR-0020, ADR-0024.
+53. **Two values cross a state boundary as strings.** The platform layer builds the
+    interruption queue name and the node role name from the cluster name, because the
+    module that created them is in the other Terraform state and cannot be referenced.
+    Rename either one at the source and nothing fails loudly: Karpenter starts with
+    interruption handling silently disabled, or cannot launch a node at all. A remote state
+    backend turns both into references. ADR-0018, ADR-0025.
+54. **Graviton is left on the table until CI exists.** Karpenter is restricted to Intel and
+    AMD machines because nothing builds container images for two processor architectures.
+    That is roughly twenty percent of the compute bill, deferred as a requirement on the
+    CI work rather than forgotten. ADR-0025.
+55. **Karpenter holds a permission for a feature that is switched off.** The zonal shift
+    permission list was transcribed from the published template, which includes it, while
+    `settings.enableZonalShift` stays false because zonal shift is not enabled on the
+    cluster. An unused grant, kept deliberately so the six lists still match their source.
+    ADR-0024, ADR-0025.
+56. **Two things must move together when Karpenter is upgraded**, the same shape as gap 48:
+    the Helm chart version and the six permission lists transcribed from the CloudFormation
+    published with that version. Nothing enforces it. Also unexplained and worth checking
+    at a first real install: the 1.15.3 chart ships a controller image tagged 1.14.1.
+    ADR-0024.
+57. **Every capacity number in the NodePools is reasoned, not measured.** The 32 and 256
+    processor limits in production, the 8 and 32 in staging, the 16 in development, and the
+    two-to-eight machine size are all starting positions argued from the company profile.
+    The first load test is the first time any of them can be checked, and it is the same
+    status as ADR-0020's original maximum of nine. ADR-0025.

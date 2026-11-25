@@ -1,0 +1,17 @@
+# A chart that exists to carry two Kubernetes objects, nothing more.
+#
+# These two objects are custom resources: the words NodePool and EC2NodeClass
+# mean nothing to Kubernetes until the Karpenter chart installs their
+# definitions. Terraform's own way of creating a Kubernetes object checks the
+# object against the live cluster while PLANNING, which on a first apply means
+# checking against a cluster that has not learned those words yet. The plan
+# fails, and then succeeds on every run after, which is the hardest kind of
+# fault to find.
+#
+# Helm does not make that check, so shipping the objects as a chart removes the
+# problem. See ADR-0024.
+apiVersion: v2
+name: karpenter-capacity
+description: The NodePools and EC2NodeClass that tell Karpenter what it may build
+type: application
+version: 0.1.0
