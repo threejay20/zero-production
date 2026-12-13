@@ -1,0 +1,16 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web
+spec:
+  # Guarantees a drain can always finish, which matters because a node that
+  # cannot be drained cannot be patched or consolidated. The cost is that at a
+  # single replica this permits a brief total outage, where minAvailable would
+  # have blocked the drain forever instead.
+  maxUnavailable: 1
+
+  # Which pods this covers. These must match the pod labels in
+  # web-deployment.yaml, not the Deployment's name.
+  selector:
+    matchLabels:
+      app: web
