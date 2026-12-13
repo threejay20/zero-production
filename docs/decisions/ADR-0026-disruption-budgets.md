@@ -128,6 +128,55 @@ apart, while a replacement started on the other node and passed its readiness
 probe. The drain took roughly ten seconds longer than it did without a budget,
 and the service never dropped below one ready pod.
 
+### The other half, which is not a platform problem
+
+The budget closes the window where a Service has no pods. It does nothing for a
+request already being served by the pod that is going away. That is graceful
+shutdown, and the question is what a container does when it is told to stop.
+
+Kubernetes sends a signal to process one inside the container, waits
+`terminationGracePeriodSeconds` (thirty by default), then sends `SIGKILL`, which
+nothing can catch. Graceful shutdown is a window, not a promise.
+
+The signal sent is `SIGTERM` unless the image declares otherwise. This image
+does declare otherwise, which was checked rather than assumed:
+
+```
+$ sudo k3s crictl inspecti docker.io/library/nginx:alpine | grep -i stopsignal
+        "StopSignal": "SIGQUIT",
+          "created_by": "STOPSIGNAL SIGQUIT",
+```
+
+So Kubernetes sends `SIGQUIT`, which nginx documents as graceful: workers close
+their listen sockets and continue serving existing clients until those finish.
+
+**The lab workload therefore has all three protections, and only two of them
+were put there deliberately.** The third arrived from the people who maintain
+the nginx image, it has been true the whole time, and nobody here could have
+said so before 13 December.
+
+That matters because it does not generalise. A signal has no inherent meaning.
+`SIGQUIT` is graceful for nginx because nginx contains code that catches it; the
+operating system's default for `SIGQUIT` is to terminate and dump core, so
+copying `STOPSIGNAL SIGQUIT` into another image would make things worse. And the
+signal only helps if it reaches the right process: an image whose command runs
+through a shell leaves the shell as process one, a plain shell does not pass
+signals to its children, and the application hears nothing before it is killed.
+
+### The rule this creates
+
+Every application image deployed to this platform must handle its own shutdown.
+Specifically it must catch the signal it is sent, stop accepting new work,
+finish what it is already holding, and exit inside the grace period. The image
+must also be built so the signal reaches the application rather than a shell
+wrapper.
+
+This is the same kind of standard as ADR-0009's requirement that every workload
+declares a readiness probe. It cannot be supplied by Terraform, by Kubernetes or
+by this platform. Only the application can do it, so it is written down here as
+a condition of being deployable rather than discovered on the day ShiftPilot
+ships.
+
 ## Alternatives rejected
 
 | Option | Why not |
@@ -189,12 +238,16 @@ exists because of the half this record does not fix.
 
 ## Revisit when
 
-**Graceful shutdown exists and has been verified.** That is the remaining third
-of the problem, and it is a question about signals: Kubernetes sends `SIGTERM`
-to a stopping container, and nginx's own documentation lists `TERM` as "fast
-shutdown" and `QUIT` as "graceful shutdown", where graceful means old workers
-"close listen sockets and continue to service old clients". Whether this image
-already asks for `QUIT` is unknown and checkable.
+**ShiftPilot exists**, at which point the shutdown rule above stops being a
+standard on paper and has to be verified against a real application. Python
+under a production server is a different question from nginx, and the first
+thing to check is whether the signal reaches the application at all.
+
+**A pre-stop delay is considered.** Graceful shutdown handles requests already
+running. It does not handle a connection that arrives in the gap between
+kube-proxy still routing to a pod and that pod closing its listen socket. No
+such failure was observed in run 3, but the sample was about ten requests, which
+is too small to conclude anything.
 
 **The load generator can produce slow requests**, which is what would make the
 in-flight failure visible at all. Until then this test cannot measure the thing

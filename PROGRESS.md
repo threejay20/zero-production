@@ -307,10 +307,15 @@ A nine-line PodDisruptionBudget was added through git, the identical drain was r
 and none failed. The drain output shows the eviction being refused twice while a
 replacement came up, which is the pause that was missing. ADR-0026.
 
-Two of the three things that make a pod safe to move now exist. Graceful shutdown does
-not, and the current test is too fast to detect its absence.
+All three things that make a pod safe to move now hold for that workload, though only
+two were put there on purpose: the third turned out to come from the nginx image, which
+asks Kubernetes for the graceful shutdown signal. That does not carry over to anything
+written in-house, so it is recorded as a requirement every application must meet rather
+than as a solved problem.
 
-**Next:** graceful shutdown, and a load generator slow enough to show whether it works.
+**Next:** a scheduling rule so two copies of a workload cannot share a node, which is a
+different protection from the budget and the other half of what the Karpenter chart ships
+for itself.
 Then object storage for clock-in photos, which is the second user of pod identities, and
 DNS and certificates, which are the two gaps left in the request path. The restore test
 remains deliberately deferred and is still the largest open risk in the project.
@@ -516,15 +521,18 @@ remains deliberately deferred and is still the largest open risk in the project.
     source, which is at least loud. Nothing records the order except ADR-0023 and this
     line.
 
-50. **A pod being stopped still kills whatever it was serving.** Narrowed on 2026-12-13
-    from "nothing protects a request" to one specific thing, by measurement rather than
-    reasoning. Three mechanisms make a pod safe to move. Readiness probes exist, from
-    ADR-0009. A disruption budget now exists, from ADR-0026, measured at 12 failures in
-    600 without it and 0 with it. Graceful shutdown does not exist and is the remainder.
-    A budget limits how many pods are removed at once; it does nothing about the requests
-    already running on the one it permits to go. ADR-0025's five minute consolidation
-    delay stays where it is until this closes. None of the three exists for ShiftPilot on
-    AWS, because ShiftPilot does not exist yet. ADR-0009, ADR-0025, ADR-0026.
+50. **No application written here will shut down cleanly unless somebody makes it.**
+    Narrowed twice on 2026-12-13. Three mechanisms make a pod safe to move, and for the
+    lab's `web` workload all three now hold: readiness probes from ADR-0009, a disruption
+    budget from ADR-0026 measured at 12 failures in 600 without it and 0 with it, and
+    graceful shutdown. **Only two of those were deliberate.** The third came from the
+    nginx image declaring `STOPSIGNAL SIGQUIT`, which has been true all along and which
+    nobody here had checked. It does not generalise: a signal means only what the program
+    catching it decides, and an image that runs its command through a shell never
+    delivers the signal to the application at all. So this is now a standing requirement
+    on every application rather than a missing platform feature, and ShiftPilot has none
+    of it. ADR-0025's five minute consolidation delay stays until a real application
+    satisfies the rule. ADR-0009, ADR-0025, ADR-0026.
 58. **The load test cannot see the failure that is left.** The lab workload answers in
     about a millisecond, so at ten requests a second a pod is mid-request roughly one
     percent of the time and almost nothing is ever caught in flight. A real API call
@@ -532,11 +540,13 @@ remains deliberately deferred and is still the largest open risk in the project.
     can produce slow requests, a clean result proves the no-endpoints window closed and
     nothing more. **A test that cannot produce a failure is not evidence the failure is
     absent.** ADR-0026.
-59. **Nobody has checked which signal the nginx image asks for on shutdown.** Kubernetes
-    sends `SIGTERM`, which nginx documents as "fast shutdown", while the graceful one is
-    `SIGQUIT`. A container image can declare which signal it wants instead, and whether
-    this one does is unknown. It is the difference between in-flight requests surviving a
-    pod move and not, and it is checkable rather than arguable. ADR-0026.
+59. **A connection arriving mid-eviction is still unaccounted for.** Answered the
+    original form of this gap on 2026-12-13: the nginx image does declare
+    `STOPSIGNAL SIGQUIT`, so requests already in progress are finished rather than cut
+    off. What remains is the narrower race, where kube-proxy is still routing to a pod
+    that has already closed its listen socket. The usual answer is a pre-stop delay. No
+    such failure was seen in run 3, but roughly ten requests passed through that window,
+    which is too small a sample to conclude anything either way. ADR-0026.
 51. **The node group is not tainted.** Nothing stops application pods being scheduled onto
     the three machines reserved for platform components, so a busy deployment can fill the
     floor that Karpenter itself has to stand on. The Karpenter chart already tolerates
