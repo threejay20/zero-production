@@ -300,12 +300,20 @@ three of them, one per zone, sized by how many machines can fail before the clus
 longer repair itself rather than by how much work they do. 206 resources planned across
 the three environments, none built, nothing spent. ADR-0024, ADR-0025.
 
-**Next:** object storage for clock-in photos, which is the second user of pod identities.
-Then DNS and certificates, which are the two gaps left in the request path. Before any of
-that, the three things that make a pod safe to move, because the platform now moves pods
-on purpose several times a day and nothing protects a clock-in while it happens. The
-restore test remains deliberately deferred and is still the largest open risk in the
-project.
+The lab produced the project's first measured before-and-after result on 2026-12-13.
+Two replicas under a steady ten requests a second, both moved onto one node, then that
+node drained. Twelve of six hundred requests failed, inside a window of about 1.2 seconds.
+A nine-line PodDisruptionBudget was added through git, the identical drain was run again,
+and none failed. The drain output shows the eviction being refused twice while a
+replacement came up, which is the pause that was missing. ADR-0026.
+
+Two of the three things that make a pod safe to move now exist. Graceful shutdown does
+not, and the current test is too fast to detect its absence.
+
+**Next:** graceful shutdown, and a load generator slow enough to show whether it works.
+Then object storage for clock-in photos, which is the second user of pod identities, and
+DNS and certificates, which are the two gaps left in the request path. The restore test
+remains deliberately deferred and is still the largest open risk in the project.
 
 **Known gaps, carried forward:**
 
@@ -508,12 +516,27 @@ project.
     source, which is at least loud. Nothing records the order except ADR-0023 and this
     line.
 
-50. **Nothing protects an in-flight request when a pod is stopped.** ShiftPilot has no
-    graceful shutdown, no readiness probe and no PodDisruptionBudget. This was assumed to
-    be a Spot problem and is not: consolidation, node expiry and upgrades all move pods on
-    on-demand machines just as readily. Until all three exist, every consolidation is an
-    unprotected move, which is the reason the consolidation delay is set at five minutes
-    rather than lower. ADR-0009, ADR-0025.
+50. **A pod being stopped still kills whatever it was serving.** Narrowed on 2026-12-13
+    from "nothing protects a request" to one specific thing, by measurement rather than
+    reasoning. Three mechanisms make a pod safe to move. Readiness probes exist, from
+    ADR-0009. A disruption budget now exists, from ADR-0026, measured at 12 failures in
+    600 without it and 0 with it. Graceful shutdown does not exist and is the remainder.
+    A budget limits how many pods are removed at once; it does nothing about the requests
+    already running on the one it permits to go. ADR-0025's five minute consolidation
+    delay stays where it is until this closes. None of the three exists for ShiftPilot on
+    AWS, because ShiftPilot does not exist yet. ADR-0009, ADR-0025, ADR-0026.
+58. **The load test cannot see the failure that is left.** The lab workload answers in
+    about a millisecond, so at ten requests a second a pod is mid-request roughly one
+    percent of the time and almost nothing is ever caught in flight. A real API call
+    writing to a database would be caught perhaps a third of the time. Until the generator
+    can produce slow requests, a clean result proves the no-endpoints window closed and
+    nothing more. **A test that cannot produce a failure is not evidence the failure is
+    absent.** ADR-0026.
+59. **Nobody has checked which signal the nginx image asks for on shutdown.** Kubernetes
+    sends `SIGTERM`, which nginx documents as "fast shutdown", while the graceful one is
+    `SIGQUIT`. A container image can declare which signal it wants instead, and whether
+    this one does is unknown. It is the difference between in-flight requests surviving a
+    pod move and not, and it is checkable rather than arguable. ADR-0026.
 51. **The node group is not tainted.** Nothing stops application pods being scheduled onto
     the three machines reserved for platform components, so a busy deployment can fill the
     floor that Karpenter itself has to stand on. The Karpenter chart already tolerates
