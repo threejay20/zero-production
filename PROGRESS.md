@@ -99,12 +99,16 @@ sources read a cluster that has never been built. `terraform validate` is all it
 
 ## OPERATIONS
 ```
-[~] Backups                   [ ] Disaster recovery      [ ] RPO
-[ ] RTO                       [x] Incident response      [x] Postmortems
+[x] Backups                   [~] Disaster recovery      [x] RPO
+[x] RTO                       [x] Incident response      [x] Postmortems
 [~] Runbooks                  [ ] Cost optimization      [x] Capacity planning
 ```
-Backups are taken and verified. **No restore has ever been attempted**, so disaster
-recovery, RPO and RTO stay empty. A backup nobody has restored from is a hypothesis.
+A snapshot has been restored, and proven to be a restore rather than a restart.
+Recovery time was thirty-one and a half minutes without a runbook and should be about
+five with the one now written. The recovery point is the last shutdown, because that is
+when backups are taken. Disaster recovery stays partial for one reason: the restore was
+onto the machine that took the snapshot, and onto a rebuilt machine it has never been
+done.
 
 ## Evidence for the ticked boxes
 
@@ -136,7 +140,8 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | Alertmanager | Thirty rule bundles had been evaluating correctly for fifteen days with every result discarded, because nothing had been given a destination. Watchdog is deliberately routed to the inbox rather than thrown away, so that its absence rather than its arrival is the signal |
 | Incident response, Postmortems | `docs/postmortems/2026-09-15-control-plane-restart.md`. Root-caused from evidence rather than guessed: two hypotheses were raised, a kernel out-of-memory kill and `systemd-oomd`, and both were eliminated by looking in about two minutes each. The real cause was found in the systemd journal. Written blameless, with a timeline, contributing factors ranked, what went badly including the capacity model that was ignored, and seven numbered actions of which two are done and five remain open |
 
-| Backups | `Stop-LabMode` takes an etcd snapshot on the control plane, copies it off the virtual machine, and compares a SHA-256 fingerprint on both sides before keeping it. Seven copies retained. Scheduled by **event rather than by clock**, because K3s' twelve-hourly default produced four backups in seven weeks on a lab that runs in bursts, and fired at the two times of day work actually happens. Needed a narrow `/etc/sudoers.d/zp-backup` with five NOPASSWD entries, because sudo has nobody to ask for a password over ssh. **Never restored from.** `scripts/backup/`, `lab-mode.ps1` |
+| Backups | `Stop-LabMode` takes an etcd snapshot on the control plane, copies it off the virtual machine, and compares a SHA-256 fingerprint on both sides before keeping it. Seven copies retained. Scheduled by **event rather than by clock**, because K3s' twelve-hourly default produced four backups in seven weeks on a lab that runs in bursts, and fired at the two times of day work actually happens. Needed a narrow `/etc/sudoers.d/zp-backup` with six NOPASSWD entries, because sudo has nobody to ask for a password over ssh. **Restored from on 2026-12-30.** That same test found the snapshots had no token stored beside them, and a snapshot without its token will not restore onto any machine but the one that made it. The token is now held apart from the snapshots and its fingerprint checked at every shutdown, under a sudo rule that permits the node to be asked for a fingerprint and not for the token. ADR-0028. `scripts/backup/`, `lab-mode.ps1` |
+| Disaster recovery, RTO, RPO | First restore performed 2026-12-30 on zp-cp-1. **Proven to be a restore rather than a restart**: a ConfigMap created before the snapshot came back carrying its original age, and one created after it did not come back at all. Both were made with `kubectl create` rather than committed, because Argo CD would have recreated a missing marker and could have faked either answer. The published K3s procedure failed first. Run by hand without the service's own `--node-ip` and `--advertise-address`, the reset wrote the VirtualBox NAT address `10.0.2.15` into the restored database as the etcd member's identity, and the service then refused to start, retrying every five seconds behind a `TimeoutStartSec=0` that means systemd never gives up either. Thirty-one and a half minutes end to end, of which about ninety seconds was the restore itself. `docs/runbooks/restore-etcd.md`, ADR-0028 |
 | Terraform | Five Helm releases adopted into Terraform on 2026-11-07 without restarting a single container: Traefik held 14 restarts and 57 days, Argo CD's four held 55 days, Grafana 12, Prometheus 16, and the site answered 200 afterwards. Adoption doubled as an audit and **all five settings files matched what was actually deployed**, including the Grafana figures corrected on 26 October. Done with `import` blocks rather than the `terraform import` command, so each adoption appeared in a plan that could be read before anything happened. ADR-0017 |
 | Drift detection | Demonstrated in the only way that counts: five independent comparisons of a written description against live infrastructure, with the deployed values printed beside the file. Zero drift found. A clean `terraform plan` afterwards is a repeatable, one-command version of the same check |
 
@@ -237,8 +242,13 @@ own ceiling. A twelve-panel platform health dashboard is defined as a ConfigMap 
 than clicked together, with currently-firing alerts at the top of it.
 
 The cluster database is captured every time the lab shuts down, copied off the virtual
-machine and checksum-verified on arrival. **Seven copies exist and not one has ever been
-restored from**, which is recorded here as a hypothesis rather than a capability.
+machine and checksum-verified on arrival. **One of those copies has now been restored**,
+and proven to be a restore rather than a restart by a marker created after the snapshot
+which did not come back. The same test found that none of the copies carried the key that
+decrypts them, so the cluster token is now kept somewhere other than the snapshots and its
+fingerprint is checked at every shutdown. Recovery took thirty-one and a half minutes
+without a runbook, almost all of it spent discovering that the published procedure is
+incomplete for this cluster. There is a runbook now. ADR-0028.
 
 Terraform owns all five Helm releases. They were adopted rather than rebuilt, and nothing
 restarted: every pod kept its age and restart count through all five changes and the site
@@ -597,3 +607,17 @@ remains deliberately deferred and is still the largest open risk in the project.
     two-to-eight machine size are all starting positions argued from the company profile.
     The first load test is the first time any of them can be checked, and it is the same
     status as ADR-0020's original maximum of nine. ADR-0025.
+61. **The restore has only ever been done onto the machine that took the snapshot.** That
+    machine already holds the cluster token, so the test cannot fail the way a real rebuild
+    would. Restoring onto a freshly built machine additionally needs `--token`, and the node
+    objects inside the snapshot describe machines that no longer exist and have to be deleted
+    by hand. Until that is done the rebuild case is a prediction, not a capability. ADR-0028.
+62. **The recovery point is whenever the lab was last switched off.** Backups are taken at
+    shutdown on purpose, because the twelve-hourly timer they replaced produced four usable
+    backups in seven weeks and took the control plane down once. The price is that a session
+    ending in a disaster rather than a shutdown loses everything done in it. ADR-0028.
+63. **Every reset leaves behind the state it replaced and nothing removes it.** A restore
+    moves the current database to `etcd-old-<timestamp>` and copies the certificate directory
+    to `tls-<timestamp>` on the control plane. Each etcd copy is roughly the size of the
+    database. They are the only record of what a restore overwrote, so they should outlive
+    the restore and not much longer, and nothing prunes them.
