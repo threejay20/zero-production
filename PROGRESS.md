@@ -313,9 +313,17 @@ asks Kubernetes for the graceful shutdown signal. That does not carry over to an
 written in-house, so it is recorded as a requirement every application must meet rather
 than as a solved problem.
 
-**Next:** a scheduling rule so two copies of a workload cannot share a node, which is a
-different protection from the budget and the other half of what the Karpenter chart ships
-for itself.
+A scheduling rule followed on 2026-12-30, so the two copies are spread across machines by
+declaration rather than by the scheduler's preference. Soft in the lab, because two nodes
+and two replicas leave no room for the extra pod a rolling update creates, and the hard
+form would wedge that update indefinitely. The production form is the same four lines
+keyed on zone with the hard strength, which is what three availability zones make
+affordable. What it does not do is repair a spread that has already drifted, which is
+gap 60. ADR-0027.
+
+**Next:** the restore test, which has been the oldest open risk since September and is the
+only one where the honest answer today is that backups are taken and have never been
+proven to work.
 Then object storage for clock-in photos, which is the second user of pod identities, and
 DNS and certificates, which are the two gaps left in the request path. The restore test
 remains deliberately deferred and is still the largest open risk in the project.
@@ -547,6 +555,15 @@ remains deliberately deferred and is still the largest open risk in the project.
     that has already closed its listen socket. The usual answer is a pre-stop delay. No
     such failure was seen in run 3, but roughly ten requests passed through that window,
     which is too small a sample to conclude anything either way. ADR-0026.
+60. **Nothing repairs a spread once it has drifted.** A topology spread constraint was
+    added on 2026-12-30 and is consulted only while a pod is being placed, which is what
+    the `IgnoredDuringExecution` in its family name means. Observed directly: both `web`
+    pods were forced onto one node, both nodes were made schedulable again, and they
+    stayed there. So the state that produced the twelve failures in ADR-0026 is still
+    reachable, and the budget rather than the spread rule is what protects the service.
+    The component that would fix this is a descheduler, which evicts pods so they are
+    placed again, which is itself a voluntary disruption and therefore governed by that
+    same budget. Not installed, and not obviously wise on two nodes. ADR-0026, ADR-0027.
 51. **The node group is not tainted.** Nothing stops application pods being scheduled onto
     the three machines reserved for platform components, so a busy deployment can fill the
     floor that Karpenter itself has to stand on. The Karpenter chart already tolerates
