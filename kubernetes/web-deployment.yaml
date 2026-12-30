@@ -14,6 +14,36 @@ spec:
       labels:
         app: web
     spec:
+      # Keep the copies on different machines. Without this they were spread
+      # only because the scheduler happened to prefer it, and on 2026-12-01 a
+      # drain of the node that held both produced 12 failures in 600 requests.
+      # The disruption budget in ADR-0026 limits how many go at once; this
+      # stops them being in one place to begin with. See ADR-0027.
+      topologySpreadConstraints:
+        # The most loaded machine may hold at most one more of these pods than
+        # the least loaded one.
+        - maxSkew: 1
+
+          # What counts as a place. Hostname means machines. On AWS this is the
+          # zone label instead, which is the same rule expressing the three-zone
+          # design in ADR-0019.
+          topologyKey: kubernetes.io/hostname
+
+          # The soft form, deliberately. This cluster has two nodes and runs two
+          # replicas, so there is no spare machine for the extra pod a rolling
+          # update creates before it removes an old one. Under the hard form
+          # that pod has nowhere to go, stays Pending, and the rollout stops
+          # indefinitely with the old version still serving. Production has
+          # three zones and therefore the slack to use the hard form.
+          whenUnsatisfiable: ScheduleAnyway
+
+          # Which pods are counted when working out the skew. This is a separate
+          # selector from the Deployment's own, and it governs the arithmetic
+          # rather than ownership: point it at the wrong set and the constraint
+          # balances pods that have nothing to do with this workload.
+          labelSelector:
+            matchLabels:
+              app: web
       containers:
         - name: nginx
           image: nginx:alpine
