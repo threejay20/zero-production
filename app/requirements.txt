@@ -1,0 +1,49 @@
+# ShiftPilot runtime dependencies.
+#
+# PINNING, AND WHY THESE ARE RANGES TODAY.
+#
+# Ranges are not the end state. The first successful CI build must run
+# `pip freeze` and the exact versions must be committed as requirements.lock.txt,
+# after which the image is built from the lock file and this file becomes the
+# place where intent is recorded rather than the thing that is installed.
+#
+# Until that happens two builds a week apart can produce different images from
+# identical source, which makes a rollback a guess rather than a guarantee.
+#
+# WHY THERE IS ONE FILE AND NOT TWO.
+#
+# The API and the worker ship as the same image and differ only in the command
+# they are started with. Pillow is therefore installed into the API image even
+# though only the worker imports it. That is a deliberate trade: one image to
+# build, scan, sign and promote, against roughly forty megabytes of library the
+# API will never call. Split them when the size starts to matter, and expect the
+# scanner to have opinions about Pillow either way.
+
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+
+# psycopg 3 serves both the asynchronous application and the synchronous
+# migration runner, so there is one PostgreSQL driver in the image rather than
+# two with slightly different behaviour.
+sqlalchemy[asyncio]>=2.0,<2.1
+psycopg[binary]>=3.2,<4.0
+alembic>=1.13,<2.0
+
+pydantic>=2.7,<3.0
+pydantic-settings>=2.3,<3.0
+
+# One RabbitMQ client, used asynchronously in both processes.
+aio-pika>=9.4,<10.0
+
+# S3 compatible object storage. Talks to MinIO in the pre-production cluster and
+# to S3 in production with no code change, only a different endpoint.
+boto3>=1.34,<2.0
+
+pyjwt>=2.8,<3.0
+argon2-cffi>=23.1,<26.0
+
+# Worker only. Image handling, and the largest single source of vulnerability
+# findings in this image.
+pillow>=10.3,<13.0
+
+prometheus-client>=0.20,<1.0
