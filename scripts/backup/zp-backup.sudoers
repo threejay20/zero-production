@@ -15,10 +15,10 @@
 # WHY NOT JUST "justin ALL=(ALL) NOPASSWD: ALL".
 #
 # That is one line and it means anyone who reaches this account is instantly
-# root with nothing further to do. These five lines are exactly what
-# scripts/backup/zp-etcd-backup.sh needs and nothing else. Someone who gets into
-# the account can take a snapshot and copy it to /tmp, which is bad enough,
-# but they are not root.
+# root with nothing further to do. These six lines are exactly what
+# scripts/backup/zp-etcd-backup.sh and scripts/backup/zp-token-check.sh need and
+# nothing else. Someone who gets into the account can take a snapshot and copy
+# it to /tmp, which is bad enough, but they are not root.
 #
 # The useful habit is not "lock everything down". It is asking what the smallest
 # permission is that makes the job work, and noticing, while you write it out,
@@ -33,9 +33,31 @@
 # The 1000:1000 is justin's numeric user and group on this node, read off `id`.
 # If the account is ever recreated with different numbers this line stops
 # matching and the backup starts asking for a password again.
+#
+# WHY THE LAST LINE FINGERPRINTS THE TOKEN INSTEAD OF COPYING IT.
+#
+# Added 2026-12-30, after finding that seven verified snapshots had no token
+# stored beside them and would therefore not restore onto a rebuilt machine.
+#
+# The obvious fix was a sixth cp rule covering the token. It was rejected.
+# A snapshot is encrypted with the token, so the fourth line above hands an
+# intruder something close to worthless on its own. Give the same account the
+# token as well and the two together are the cluster's certificate authority
+# private keys, at which point the sentence higher up this file, "they are not
+# root", stops being true in any way that matters.
+#
+# So the token is copied to the laptop once, by hand, with a password typed at a
+# real terminal, and it is kept apart from the snapshots. All this account may
+# do is ask for a fingerprint, which lets the laptop notice when its stored copy
+# has gone stale and gives an intruder nothing: a sha256 of a long random string
+# is not reversible.
+#
+# The path is written out in full with no wildcard, so this rule covers that one
+# file and no other.
 
 justin ALL=(root) NOPASSWD: /usr/local/bin/k3s etcd-snapshot save --name *
 justin ALL=(root) NOPASSWD: /usr/local/bin/k3s etcd-snapshot ls
 justin ALL=(root) NOPASSWD: /usr/bin/ls -t /var/lib/rancher/k3s/server/db/snapshots/
 justin ALL=(root) NOPASSWD: /usr/bin/cp /var/lib/rancher/k3s/server/db/snapshots/* /tmp/*
 justin ALL=(root) NOPASSWD: /usr/bin/chown 1000\:1000 /tmp/*
+justin ALL=(root) NOPASSWD: /usr/bin/sha256sum /var/lib/rancher/k3s/server/token

@@ -23,6 +23,22 @@ $BackupDir  = 'C:\Users\3Jay\dev\_lab-backups\etcd'
 $BackupKeep = 7
 $CpNode     = 'zp-cp-1'
 
+# Where the cluster's server token is kept, and deliberately NOT beside the
+# snapshots.
+#
+# A snapshot on its own is encrypted. The token is what decrypts it. Keeping
+# both in one folder means one folder is the whole cluster, so they are kept
+# apart and whoever reaches one still has nothing.
+#
+# The cost of that choice is real: lose this file and every snapshot becomes a
+# brick, because the data inside is encrypted with a key that no longer exists
+# anywhere. That is why Test-LabToken shouts rather than whispers, and why the
+# restore runbook opens with this file rather than mentioning it at the end.
+#
+# The copy is made by hand, once, and only changes if the cluster is rebuilt.
+# See docs/runbooks/restore-etcd.md.
+$TokenFile = 'C:\Users\3Jay\dev\_local-secrets\zp-cluster-token'
+
 function Get-AvailGB {
     [math]::Round((Get-Counter '\Memory\Available MBytes').CounterSamples.CookedValue/1024, 2)
 }
@@ -65,10 +81,74 @@ function Start-LabMode {
     foreach ($vm in $LabVMs) { & $VBox startvm $vm --type headless }
 }
 
+function Test-LabToken {
+    <#
+    Checks that the token copy on this laptop still matches the one on the node.
+
+    WHY A BACKUP NEEDS THIS AT ALL.
+
+    An etcd snapshot is not self contained. The cluster's certificate authority
+    keys and its bootstrap data sit inside it encrypted, and the server token is
+    the key. K3s says plainly that a snapshot restored without its matching
+    token is unusable.
+
+    Found on 2026-12-30 while running the first restore test. Seven snapshots in
+    $BackupDir, every one of them verified by fingerprint, and not one with a
+    token beside it. All seven would restore onto zp-cp-1, where the token
+    already lives. None of them would restore onto a rebuilt machine, which is
+    the only reason the backups leave the node at all.
+
+    The restore test could never have caught it, because the test restores onto
+    the machine that made the snapshot. The convenient test skipped the hard
+    part, which is usually why it was convenient.
+
+    WHY THIS ASKS FOR A FINGERPRINT INSTEAD OF COPYING THE TOKEN.
+
+    See scripts/backup/zp-backup.sudoers. Short version: the node is already
+    permitted to hand over a snapshot, which is near worthless encrypted. Let it
+    hand over the token too and the pair becomes the cluster's private keys.
+    #>
+    param([string]$Node = $CpNode)
+
+    if (-not (Test-Path $TokenFile)) {
+        Write-Warning "NO TOKEN COPY ON THIS LAPTOP."
+        Write-Warning "  expected at: $TokenFile"
+        Write-Warning "Every snapshot in $BackupDir will restore onto $Node, where the"
+        Write-Warning "token already is. NONE of them will restore onto a rebuilt"
+        Write-Warning "machine. See docs/runbooks/restore-etcd.md to put the copy in place."
+        return $false
+    }
+
+    $remoteHash = ssh $Node 'bash ~/bin/zp-token-check.sh' 2>&1 | Select-Object -Last 1
+
+    if (-not $remoteHash -or "$remoteHash" -notmatch '^[0-9a-f]{64}$') {
+        Write-Warning "Could not read the token fingerprint from ${Node}:"
+        Write-Warning "  $remoteHash"
+        Write-Warning "If it says 'No such file', run Deploy-LabScripts first."
+        Write-Warning "The stored token is therefore UNVERIFIED. Do not assume it is good."
+        return $false
+    }
+
+    $localHash = (Get-FileHash -Algorithm SHA256 $TokenFile).Hash.ToLower()
+
+    if ($localHash -ne "$remoteHash") {
+        Write-Warning "TOKEN FINGERPRINTS DO NOT MATCH."
+        Write-Warning "  node:   $remoteHash"
+        Write-Warning "  laptop: $localHash"
+        Write-Warning "The stored copy is stale, so no snapshot taken since it went stale"
+        Write-Warning "can be restored onto a rebuilt machine. Replace the copy at"
+        Write-Warning "$TokenFile before relying on any backup in $BackupDir."
+        return $false
+    }
+
+    Write-Host "Token verified against $Node." -ForegroundColor Green
+    return $true
+}
+
 function Backup-LabEtcd {
     <#
     Takes an etcd snapshot on the control plane node, copies it to this laptop,
-    and checks it arrived intact.
+    checks it arrived intact, and checks the stored token still matches.
 
     WHY THIS RUNS AT SHUTDOWN RATHER THAN ON A TIMER.
 
@@ -143,8 +223,8 @@ function Backup-LabEtcd {
     Write-Host "Backup verified: $snapName  ($sizeMB MB)" -ForegroundColor Green
 
     # Keep the most recent few and delete the rest. These are 17 MB each and the
-    # contents barely change, because the only irreplaceable things inside are
-    # three private keys that were created in September and have not moved since.
+    # contents barely change, because what matters inside them was created in
+    # September and has not moved since.
     $old = Get-ChildItem $BackupDir -File | Sort-Object LastWriteTime -Descending |
            Select-Object -Skip $BackupKeep
     if ($old) {
@@ -152,7 +232,10 @@ function Backup-LabEtcd {
         Write-Host "Removed $($old.Count) older backup(s), keeping the newest $BackupKeep."
     }
 
-    return $true
+    # A snapshot without its matching token is not a backup, it is an encrypted
+    # file nobody can open. So this function only reports success when both
+    # halves are in place, and the shutdown still goes ahead either way.
+    return (Test-LabToken -Node $Node)
 }
 
 function Stop-LabMode {
@@ -226,6 +309,7 @@ function Deploy-LabScripts {
 
     $files = @(
         "$repo\scripts\backup\zp-etcd-backup.sh",
+        "$repo\scripts\backup\zp-token-check.sh",
         "$repo\scripts\chaos\fault-01-network-policy.sh",
         "$repo\scripts\chaos\fault-02-crashloop.sh"
     ) | Where-Object { Test-Path $_ }
@@ -249,7 +333,7 @@ function Deploy-LabScripts {
 
 function Get-LabBackups {
     # What backups exist, newest first. Worth glancing at occasionally, because
-    # the whole point of this exercise was discovering a failed backup nobody
+    # the whole point of this work was discovering a failed backup nobody
     # had looked at for six weeks.
     if (-not (Test-Path $BackupDir)) { Write-Host "No backups yet."; return }
     Get-ChildItem $BackupDir -File | Sort-Object LastWriteTime -Descending |
@@ -257,6 +341,14 @@ function Get-LabBackups {
             @{n='MB';e={[math]::Round($_.Length/1MB,1)}},
             @{n='Taken';e={$_.LastWriteTime}} |
         Format-Table -AutoSize
+
+    if (Test-Path $TokenFile) {
+        Write-Host "Token copy: $TokenFile"
+        Write-Host "Run Test-LabToken with the lab up to confirm it still matches the node."
+    } else {
+        Write-Warning "NO TOKEN COPY at $TokenFile. The backups above will not restore"
+        Write-Warning "onto a rebuilt machine. See docs/runbooks/restore-etcd.md."
+    }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
