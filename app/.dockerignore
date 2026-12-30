@@ -1,0 +1,51 @@
+# What never enters the build.
+#
+# Two reasons for every line. Anything sent to the builder makes the build
+# slower, and anything that lands in the image is shipped to every node, scanned
+# on every build, and available to anyone who pulls it.
+#
+# The build context is the app directory, so these paths are relative to it.
+
+# Python's own leavings. The image compiles its own bytecode in a controlled
+# step; whatever is lying around on a development machine was produced by a
+# different Python on a different platform and must not be shipped.
+__pycache__/
+*.py[cod]
+*.egg-info/
+.Python
+
+# A local virtual environment is the single most common accident here. It is
+# hundreds of megabytes, it contains binaries built for the wrong platform, and
+# copied into an image it silently shadows the one the builder created.
+.venv/
+venv/
+env/
+
+# Test machinery. The tests run on the CI runner before the image is built, not
+# inside it, so shipping them adds weight and gives anyone who pulls the image a
+# tour of the test fixtures for no benefit.
+tests/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editor and operating system noise.
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Anything that could carry a credential. None of these should exist in this
+# directory, and the point of the rule is the day one of them does.
+.env
+.env.*
+*.pem
+*.key
+
+# Documentation belongs in the repository, not in a running container.
+README.md
+
+# The build definition does not need to be inside the thing it builds.
+Dockerfile
+.dockerignore
