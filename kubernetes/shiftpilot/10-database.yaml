@@ -53,6 +53,30 @@ spec:
   # is a superuser secret that can leak.
   enableSuperuserAccess: false
 
+  # KEEP THE DATABASE OFF THE CONTROL PLANE NODE.
+  #
+  # The first deployment landed on zp-cp-1, which runs the API server, the
+  # scheduler, the controller manager and etcd as one process sharing one disk.
+  # etcd on that machine already lost its leases once, on 2026-09-15, through
+  # disk contention, and took the control plane down with it. A database is the
+  # last thing that should be writing to that disk.
+  #
+  # It is also the inverse of the production design, where this is RDS: not on
+  # the control plane, not on a worker, not in the cluster at all.
+  #
+  # workload=general is the label put on zp-w-1 when K3s was installed, and it
+  # is the same mechanism Prometheus and Alertmanager already use. It states
+  # where general workloads belong rather than listing where they may not go,
+  # so a second worker added later qualifies by being labelled rather than by
+  # this file changing.
+  #
+  # This also decides where the volume lives, permanently. local-path binds a
+  # claim to the node that first uses it and cannot move it afterwards, which
+  # is why this was worth fixing while the database was still empty.
+  affinity:
+    nodeSelector:
+      workload: general
+
   bootstrap:
     initdb:
       database: shiftpilot

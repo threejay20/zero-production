@@ -29,15 +29,19 @@ metadata:
     # Enforcing first and finding out second means a database that silently
     # never starts, with the reason buried in a replica set event.
     #
-    # So: enforce the level everything is already known to meet, and warn and
-    # audit at the level we want. Anything that would be rejected shows up as a
-    # warning on the screen and a line in the audit log, while still running.
-    # When the warnings are empty, enforce is raised to restricted and that
-    # change is backed by evidence rather than optimism.
+    # It was first set to baseline while warning and auditing at restricted,
+    # which is the migration path the Kubernetes documentation describes. On
+    # 2026-12-31, with the database running, this was checked:
     #
-    # This is the migration path the Kubernetes documentation describes, and it
-    # exists precisely because people turn enforcement on and break things.
-    pod-security.kubernetes.io/enforce: baseline
+    #     kubectl label --overwrite --dry-run=server ns shiftpilot \
+    #         pod-security.kubernetes.io/enforce=restricted
+    #
+    # The server evaluates every pod already in the namespace against the new
+    # level and warns about any that would be refused, then throws the result
+    # away. It returned no warnings, so enforcement was raised. That is the
+    # difference between a policy backed by evidence and one backed by hope,
+    # and it is one command.
+    pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/warn-version: latest

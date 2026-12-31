@@ -30,6 +30,29 @@ prometheus:
     scrapeInterval: 60s
     evaluationInterval: 60s
 
+    # ACCEPT EVERY PodMonitor, NOT ONLY THIS RELEASE'S OWN.
+    #
+    # By default this chart narrows the selector to PodMonitors carrying
+    # release=kps. On 2026-12-31 the database operator created one without
+    # that label, so the database published metrics that nothing collected,
+    # and nothing anywhere reported a problem: every dashboard green, the
+    # data simply absent. That is the quietest way monitoring fails.
+    #
+    # Setting this to false renders an empty selector, which means all of
+    # them. On a cluster with one Prometheus that is what people assume is
+    # already happening, and it fixes the whole class rather than this one
+    # instance, which would otherwise be rediscovered by whoever installs the
+    # next component that brings its own PodMonitor.
+    #
+    # Only the PodMonitor selector is widened. ServiceMonitors, Probes and
+    # PrometheusRules keep the label gate they already pass, so nothing that
+    # works today changes behaviour.
+    #
+    # The cost: Prometheus now scrapes anything that publishes a PodMonitor,
+    # whether or not anybody meant it to, and on this cluster more series is
+    # not free.
+    podMonitorSelectorNilUsesHelmValues: false
+
     # Pinned to zp-w-1, which carries the workload=general label set when
     # K3s was installed. zp-cp-1 had 652 MB free and this pod wants 300.
     nodeSelector:
