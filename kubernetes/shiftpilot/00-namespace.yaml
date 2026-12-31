@@ -1,0 +1,45 @@
+# ShiftPilot's own namespace.
+#
+# A namespace rather than running in default, for three reasons that each stand
+# on their own: resource quotas and limit ranges apply per namespace, network
+# policies select by namespace, and role bindings are scoped to one. Putting the
+# application in default would mean none of those three could ever be used to
+# separate it from anything else.
+#
+# Deliberately NOT given a LimitRange yet. The four namespaces that have one got
+# it because things were already running in them with no declared requests. Here
+# every object states its own from the start, and adding a LimitRange now would
+# quietly supply defaults that hide a manifest which forgot to.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shiftpilot
+  labels:
+    app.kubernetes.io/part-of: shiftpilot
+
+    # POD SECURITY: WARNING BEFORE ENFORCEMENT, ON PURPOSE.
+    #
+    # The three levels are privileged, baseline and restricted. Restricted is
+    # where this should end up: no root, no privilege escalation, every Linux
+    # capability dropped, seccomp on.
+    #
+    # It is not enforced yet, because enforcing it today would be a guess. The
+    # database here is somebody else's image, run by somebody else's operator,
+    # and neither has been checked against that standard on this cluster.
+    # Enforcing first and finding out second means a database that silently
+    # never starts, with the reason buried in a replica set event.
+    #
+    # So: enforce the level everything is already known to meet, and warn and
+    # audit at the level we want. Anything that would be rejected shows up as a
+    # warning on the screen and a line in the audit log, while still running.
+    # When the warnings are empty, enforce is raised to restricted and that
+    # change is backed by evidence rather than optimism.
+    #
+    # This is the migration path the Kubernetes documentation describes, and it
+    # exists precisely because people turn enforcement on and break things.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest

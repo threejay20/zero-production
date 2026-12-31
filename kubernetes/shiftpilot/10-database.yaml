@@ -1,0 +1,115 @@
+# ShiftPilot's database.
+#
+# In the production design this is RDS (ADR-0021): managed by AWS, sitting
+# outside the cluster in its own walled-off subnets, with a second copy in
+# another availability zone. None of that is available on one laptop, so here it
+# is PostgreSQL run by the CloudNativePG operator.
+#
+# SIMULATED, NOT REAL. One instance on one node on one laptop. There is no
+# redundancy of any kind: no replica, one disk, one power supply. The operator
+# is capable of streaming replication and automatic failover, and neither is
+# switched on, so neither can be claimed.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: shiftpilot-db
+  namespace: shiftpilot
+spec:
+  # One for now. A second instance costs roughly another 256 MB and buys a
+  # failover that can actually be demonstrated, and it gets added once every
+  # other component is deployed and the real numbers are known rather than
+  # estimated.
+  instances: 1
+
+  # PINNED BY DIGEST, NOT BY TAG.
+  #
+  # This is ghcr.io/cloudnative-pg/postgresql:18-minimal-trixie as it stood on
+  # 2026-12-31, which resolved to PostgreSQL 18.7. The tag moves with every
+  # patch release; the digest is the image itself. Upstream recommends
+  # referencing images this way, and it is the same rule applied to ShiftPilot's
+  # own image in ADR-0029: a tag is a label somebody can repoint.
+  #
+  # Major version 18 to match production, which pins RDS to 18.3. Running a
+  # different major version here than in production means the first time any
+  # behaviour difference appears is during a promotion.
+  #
+  # The minimal flavour rather than standard or system. Standard adds PGAudit,
+  # pgvector, every locale and the just-in-time compiler, none of which this
+  # application uses, and every package not installed is a package the scanner
+  # cannot find a vulnerability in. System is deprecated upstream.
+  imageName: ghcr.io/cloudnative-pg/postgresql@sha256:f438b123b736732a3632dd6475336f28f5ba6f0ae947f0a857d554b03d4d980d
+
+  # No superuser password is created. The application connects as the database's
+  # own owner and nothing needs more than that. A superuser secret that exists
+  # is a superuser secret that can leak.
+  enableSuperuserAccess: false
+
+  bootstrap:
+    initdb:
+      database: shiftpilot
+      owner: shiftpilot
+      # The operator generates the password and writes it to a secret named
+      # shiftpilot-db-app. Nothing types it, nothing commits it, and it never
+      # appears in this repository. That is also why there is no sealed secret
+      # here: there is no secret to seal.
+
+  storage:
+    storageClass: local-path
+    # Eight gigabytes for a database that will hold a few thousand rows, because
+    # this storage class cannot expand a volume after it is created. When
+    # growing later is impossible, the only safe size is a generous one. Worth
+    # knowing: local-path does not actually enforce the figure, it provisions a
+    # directory on the node's disk, so this number is a declaration of intent
+    # rather than a reservation.
+    size: 8Gi
+
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      # No CPU limit, deliberately. A limit on processor time throttles rather
+      # than refuses, and a throttled database turns into slow queries
+      # everywhere, which is far harder to diagnose than a pod that was refused
+      # a core. Memory is different: there is no graceful version of running out
+      # of it, so it has a ceiling.
+      memory: 512Mi
+
+  postgresql:
+    parameters:
+      # CONNECTIONS ARE A FIXED, SHARED RESOURCE AND THIS IS THE CEILING.
+      #
+      # Each backend process costs memory whether or not it is doing anything,
+      # so this number multiplied by what a backend uses has to fit inside the
+      # limit above.
+      #
+      # The arithmetic: the API opens a pool of 5 per replica and plans for 2
+      # replicas, the worker another 5, a migration job another 5 while it runs,
+      # the operator's own instance manager a handful, and a person with psql
+      # during an incident needs to be able to get in. Forty leaves room for all
+      # of that and refuses anything beyond it, which is the point: a database
+      # that refuses the 41st connection is diagnosable, one that accepts it and
+      # runs out of memory is not.
+      max_connections: "40"
+
+      # A quarter of the memory request, which is also what the operator would
+      # choose by itself. Stated explicitly so that changing the memory request
+      # later is a decision about both numbers rather than a silent change to
+      # this one.
+      shared_buffers: "64MB"
+
+      # The write-ahead log can grow to this before a checkpoint is forced. The
+      # default is 1GB, which on an 8GB volume that cannot be expanded is an
+      # eighth of the disk held by one setting. A bulk import is the realistic
+      # way that becomes a problem.
+      max_wal_size: "512MB"
+
+  monitoring:
+    # The operator creates a PodMonitor and the database exposes metrics on it.
+    #
+    # NOT YET PROVEN TO BE SCRAPED. kube-prometheus-stack restricts which
+    # PodMonitors its Prometheus will pick up, by default to ones carrying its
+    # own release label. A PodMonitor created by this operator does not carry
+    # it. If the targets never appear in Prometheus, that is the reason, and the
+    # fix is a change to the Prometheus values rather than to anything here.
+    enablePodMonitor: true
