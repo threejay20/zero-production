@@ -76,18 +76,26 @@ sources read a cluster that has never been built. `terraform validate` is all it
 
 ## CI/CD
 ```
-[ ] CI                        [ ] CD                     [ ] GitHub Actions
-[ ] Container registry        [ ] Image scanning         [x] GitOps deployment
+[x] CI                        [ ] CD                     [x] GitHub Actions
+[x] Container registry        [x] Image scanning         [x] GitOps deployment
 [~] Rollbacks
 ```
+Lint, a lock-file drift check and tests run on every pull request. The image is built,
+scanned and published to GitHub's registry from main only, with immutable tags derived
+from the commit. **CD stays empty**: nothing deploys, because the manifests do not exist
+until PostgreSQL, RabbitMQ and MinIO are running. ADR-0029.
 
 ## SECURITY
 ```
 [ ] IAM                       [ ] RBAC                   [~] Secrets
 [x] TLS                       [~] Network security       [ ] SAST
-[ ] DAST                      [ ] Dependency scanning    [ ] Container scanning
+[ ] DAST                      [x] Dependency scanning    [x] Container scanning
 [ ] IaC scanning              [ ] Kubernetes security
 ```
+Trivy scans the image on every build and fails it on high and critical findings that have
+a fix, reporting those without one rather than blocking for ever. **It earned its place on
+the first run**: 29 findings, 5 critical, every one in Pillow and every one already fixed
+upstream behind an upper bound this repository had written itself. ADR-0029.
 
 ## OBSERVABILITY
 ```
@@ -621,3 +629,29 @@ remains deliberately deferred and is still the largest open risk in the project.
     to `tls-<timestamp>` on the control plane. Each etcd copy is roughly the size of the
     database. They are the only record of what a restore overwrote, so they should outlive
     the restore and not much longer, and nothing prunes them.
+64. **The pipeline publishes and nothing deploys.** An image reaches the registry and stops
+    there. The step that writes a new tag into a manifest cannot be written until manifests
+    exist, and manifests cannot be written until PostgreSQL, RabbitMQ and MinIO are running
+    in the cluster. ADR-0029.
+65. **Nothing has ever pulled the published image.** It is public, which was chosen so the
+    cluster would need no credential, but that is an assumption until something with no
+    GitHub login successfully pulls it. The honest test is `crictl pull` on a node, because
+    that is the exact runtime that will do it for real. ADR-0029.
+66. **The published image is public, so the application source is public.** The repository
+    stays private, but Python ships as source and anyone holding the address can read
+    everything in the image. No credentials are in there and the `.dockerignore` excludes
+    anything that could carry one. This is a decision with a cost, not an oversight, and it
+    has to be reopened the day this image needs to contain something genuinely secret.
+    ADR-0029.
+67. **Third party actions are referenced by branch rather than pinned.** The scanner is
+    pulled from a moving branch, so what runs in the pipeline can change without this
+    repository changing. Pinning actions to a commit is the supply chain argument applied to
+    the thing that enforces supply chain policy. ADR-0029.
+68. **The tests never touch a database, a broker or a bucket.** They run in seconds on a
+    bare runner, which is what makes them worth running on every pull request, and it means
+    nothing has ever exercised a real query, a real publish or a real upload. Integration
+    tests belong after a deployment exists and are not written.
+69. **Only the runtime lock file is checked for drift.** The pipeline recompiles
+    `requirements.txt` and fails on a difference, so a forgotten recompile is caught. The
+    development tool lock file has no such check, so it can quietly fall out of step with
+    the intent file beside it.
