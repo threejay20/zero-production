@@ -1,0 +1,183 @@
+# ShiftPilot: check, build, scan, publish.
+#
+# This is currently the only way an image can be produced at all, because
+# building locally needs Docker Desktop, which needs the Windows hypervisor,
+# which has to stay off for VirtualBox to run the lab on raw virtualisation.
+# So a mistake in the Dockerfile is found here, in a log, rather than in a
+# terminal. That is a known cost of that arrangement.
+#
+# WHAT THIS DOES NOT DO YET.
+#
+# It does not deploy. Deploying needs manifests, and the manifests need
+# PostgreSQL, RabbitMQ and MinIO running in the cluster first. The promotion
+# step that writes the new tag into the development manifests is added when
+# there is something to write it into. Staging and production are Terraform
+# definitions that have never been applied, so there is deliberately nothing
+# here pretending to promote to them.
+
+name: ShiftPilot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/workflows/app.yml'
+  pull_request:
+    paths:
+      - 'app/**'
+      - '.github/workflows/app.yml'
+
+# Read only by default. The one job that needs more asks for it explicitly, so
+# a step added carelessly to the checking job cannot write to the repository or
+# publish a package.
+permissions:
+  contents: read
+
+# A second push to the same branch cancels the first. Without this, pushing
+# three times in five minutes runs three builds, the first two of which nobody
+# will read, on a runner you share with everything else.
+concurrency:
+  group: shiftpilot-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/shiftpilot
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  check:
+    name: Lint, lock and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install the development tools
+        working-directory: app
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes --no-deps -r requirements-dev.txt
+
+      - name: Lint
+        working-directory: app
+        run: ruff check .
+
+      # THE LOCK FILE STILL SATISFIES WHAT WAS ASKED FOR.
+      #
+      # The committed file is copied to the temporary path first, on purpose.
+      # pip-compile keeps the pins already present in its output file unless
+      # requirements.in makes them impossible. Compiling into an empty path
+      # instead would resolve everything to whatever is newest today, and this
+      # check would fail every time an unrelated package published a release,
+      # which is how a gate gets ignored.
+      #
+      # So this fails only when somebody edited requirements.in and did not
+      # recompile, which is exactly the mistake worth catching.
+      - name: The lock file matches what was asked for
+        working-directory: app
+        run: |
+          cp requirements.txt /tmp/requirements.check.txt
+          pip-compile --quiet --no-header --generate-hashes --strip-extras \
+            --allow-unsafe --output-file /tmp/requirements.check.txt requirements.in
+          diff -u requirements.txt /tmp/requirements.check.txt
+
+      - name: Install the application's own dependencies
+        working-directory: app
+        run: pip install --require-hashes --no-deps -r requirements.txt
+
+      - name: Tests
+        working-directory: app
+        run: pytest
+
+  build:
+    name: Build, scan and publish
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Work out the image reference
+        id: ref
+        run: |
+          echo "image=${REGISTRY}/${IMAGE_NAME}:sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Sign in to the registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Built and loaded locally rather than pushed, so that it can be scanned
+      # before anything reaches the registry. An image that fails the scan then
+      # never exists anywhere somebody could deploy it from by accident.
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          file: app/Dockerfile
+          load: true
+          push: false
+          tags: ${{ steps.ref.outputs.image }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            BUILD_TIME=${{ steps.ref.outputs.built_at }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # POLICY, STATED RATHER THAN ASSUMED.
+      #
+      # Fails on high and critical findings that have a fix available. Findings
+      # with no fix are reported and do not fail the build, because a Debian
+      # base and Pillow will always carry some, and a gate that is permanently
+      # red is a gate people route around. The honest reading is: this blocks
+      # what you could have fixed, and tells you about what you could not.
+      #
+      # OUTSTANDING: this action is referenced by a branch rather than a
+      # released version, so what runs can change without this file changing.
+      # Third party actions should be pinned to a commit, which is the whole
+      # argument of supply chain security applied to the pipeline itself.
+      - name: Scan the image
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ steps.ref.outputs.image }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          format: table
+
+      # Only from main. A pull request gets everything above, so a broken
+      # Dockerfile or a vulnerable dependency is found before the merge, and
+      # nothing is published from a branch that was never reviewed.
+      - name: Publish
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker push "${{ steps.ref.outputs.image }}"
+
+      - name: Say what was produced
+        if: always()
+        run: |
+          {
+            echo "### ShiftPilot"
+            echo ""
+            echo "Image: \`${{ steps.ref.outputs.image }}\`"
+            echo ""
+            echo "Commit: ${{ github.sha }}"
+            echo ""
+            if [ "${{ github.event_name }}" = "push" ]; then
+              echo "Published to the registry."
+            else
+              echo "Built and scanned only. Nothing is published from a pull request."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

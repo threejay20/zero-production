@@ -1,0 +1,27 @@
+# Tool configuration for ShiftPilot.
+#
+# The application is not packaged and installed, it is copied into an image and
+# run from there, so there is no build system section here and no version
+# number. This file exists so that the linter and the test runner behave the
+# same on a workstation as they do in the pipeline, rather than depending on
+# whatever defaults each tool happens to ship that week.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+# Deliberately the default rule set: likely mistakes and undefined names, rather
+# than style opinions. A linter that greets you with four hundred complaints on
+# the first run is a linter somebody switches off, and this one has to survive
+# being useful. Tightening it later is a one line change and a tidy-up commit.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+# The tests import shiftpilot, and the package sits beside the tests directory
+# rather than being installed. Without this, pytest puts the tests directory on
+# the path and not the directory above it, and every import fails with a message
+# that sends people looking in the wrong place.
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"

@@ -13,6 +13,9 @@
 # quietly falls back to compiling from source, which needs a compiler that is
 # deliberately not in the final image. Staying one release behind the newest is
 # what stops that happening on a Tuesday morning for no visible reason.
+#
+# The lock file is compiled on this same version, so changing it here without
+# recompiling there will install a resolution that was never tested.
 
 ARG PYTHON_VERSION=3.12
 
@@ -38,9 +41,9 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:${PATH}"
 
-# ONLY THE REQUIREMENTS FILE HERE, AND THE SOURCE LATER.
+# ONLY THE LOCK FILE HERE, AND THE SOURCE LATER.
 #
-# Docker reuses a layer when its inputs have not changed. Copying requirements
+# Docker reuses a layer when its inputs have not changed. Copying the lock file
 # on its own means that editing a Python file leaves this layer untouched and
 # the dependencies are not installed again. Copying the whole directory first
 # would invalidate everything below it on every change, and reinstalling Pillow
@@ -48,14 +51,16 @@ ENV PATH="/opt/venv/bin:${PATH}"
 # project.
 COPY requirements.txt ./
 
-# OUTSTANDING, AND DELIBERATELY VISIBLE.
+# --require-hashes means every package must carry a checksum and pip must verify
+# it. A package replaced upstream, or a mirror serving something it should not,
+# stops the build instead of being installed. It also forces the file to be
+# fully pinned, so there is no way to add an unpinned line without the build
+# refusing it.
 #
-# This installs from version ranges, so two builds a week apart can produce
-# different images from identical source and a rollback becomes a guess rather
-# than a guarantee. Once the first successful build has produced a lock file,
-# this becomes an install from that file with --require-hashes, and a package
-# whose hash does not match will stop the build instead of being installed.
-RUN pip install -r requirements.txt
+# --no-deps because requirements.txt already contains the complete set,
+# including everything these packages depend on. Without it pip would resolve
+# dependencies again and could pull in something the lock file never mentioned.
+RUN pip install --require-hashes --no-deps -r requirements.txt
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +143,9 @@ EXPOSE 8000
 # NOTE FOR THE DEPLOYMENT. With a read-only root filesystem this image still
 # needs somewhere writable at /tmp, which the pod should provide as an emptyDir.
 #
-# NOTE FOR LATER. Per tenant time zones are a known gap in the application. When
-# they arrive this image will need the tzdata package, because a slim base does
-# not carry a full time zone database and zoneinfo will find nothing but UTC.
+# NOTE ON TIME ZONES. Per tenant time zones are a known gap in the application.
+# When they arrive, zoneinfo will find data through the Python tzdata package,
+# which is already in the lock file. It is there as a dependency of boto3's date
+# handling rather than because anything asked for it, so it is a capability held
+# by accident. If boto3 ever goes, add tzdata to requirements.in deliberately
+# rather than discovering the gap through a wrong shift time.
