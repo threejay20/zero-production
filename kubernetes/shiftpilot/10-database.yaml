@@ -21,13 +21,22 @@ spec:
   # estimated.
   instances: 1
 
-  # PINNED BY DIGEST, NOT BY TAG.
+  # BOTH A TAG AND A DIGEST, AND THE OPERATOR REQUIRES IT.
   #
-  # This is ghcr.io/cloudnative-pg/postgresql:18-minimal-trixie as it stood on
-  # 2026-12-31, which resolved to PostgreSQL 18.7. The tag moves with every
-  # patch release; the digest is the image itself. Upstream recommends
-  # referencing images this way, and it is the same rule applied to ShiftPilot's
-  # own image in ADR-0029: a tag is a label somebody can repoint.
+  # The first attempt used the digest alone, which the image project's own
+  # documentation recommends. The operator's validating webhook refused it:
+  #
+  #     spec.imageName: Invalid value: "...@sha256:f438...":
+  #     Can't use just the image sha as we can't detect upgrades
+  #
+  # It reads the tag to know which PostgreSQL version it is running, and
+  # therefore whether a change is a minor upgrade it can roll out by itself or a
+  # major one a person has to plan. A bare digest tells it nothing.
+  #
+  # So both. The tag says what this is; the digest fixes which bytes that tag
+  # meant on 2026-12-31. Verified that day: 18-minimal-trixie and
+  # 18.7-minimal-trixie both resolved to this digest, and the image reports
+  # org.opencontainers.image.version 18.7.
   #
   # Major version 18 to match production, which pins RDS to 18.3. Running a
   # different major version here than in production means the first time any
@@ -37,7 +46,7 @@ spec:
   # pgvector, every locale and the just-in-time compiler, none of which this
   # application uses, and every package not installed is a package the scanner
   # cannot find a vulnerability in. System is deprecated upstream.
-  imageName: ghcr.io/cloudnative-pg/postgresql@sha256:f438b123b736732a3632dd6475336f28f5ba6f0ae947f0a857d554b03d4d980d
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:f438b123b736732a3632dd6475336f28f5ba6f0ae947f0a857d554b03d4d980d
 
   # No superuser password is created. The application connects as the database's
   # own owner and nothing needs more than that. A superuser secret that exists
@@ -51,7 +60,11 @@ spec:
       # The operator generates the password and writes it to a secret named
       # shiftpilot-db-app. Nothing types it, nothing commits it, and it never
       # appears in this repository. That is also why there is no sealed secret
-      # here: there is no secret to seal.
+      # here: there is no secret for a person to handle.
+      #
+      # Not to be confused with the sealed secret called shiftpilot-db that
+      # already exists in the default namespace from the secrets work in
+      # November. Same name, different thing, different namespace.
 
   storage:
     storageClass: local-path
