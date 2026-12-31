@@ -65,14 +65,22 @@ sources read a cluster that has never been built. `terraform validate` is all it
 [x] ReplicaSets               [~] StatefulSets           [x] DaemonSets
 [ ] Jobs                      [x] Services               [~] DNS
 [~] CNI                       [x] Ingress                [x] NetworkPolicies
-[~] Storage                   [x] PersistentVolumes      [x] PersistentVolumeClaims
+[x] Storage                   [x] PersistentVolumes      [x] PersistentVolumeClaims
 [ ] CSI                       [ ] ConfigMaps             [x] Secrets
-[ ] RBAC                      [ ] ServiceAccounts        [~] Pod security
+[ ] RBAC                      [ ] ServiceAccounts        [x] Pod security
 [x] Helm                      [x] GitOps                 [x] Argo CD
 [x] Monitoring                [ ] Logging                [ ] Tracing
 [ ] HPA                       [ ] Scaling                [~] HA concepts
-[~] Troubleshooting           [ ] Disaster recovery      [ ] Security
+[~] Troubleshooting           [~] Disaster recovery      [~] Security
+[x] Operators and CRDs        [x] Admission webhooks     [x] StatefulSets
 ```
+Pod security moved to ticked on 2026-12-31: the `shiftpilot` namespace enforces the
+restricted standard, raised from baseline only after a server-side dry run proved every
+pod in it already complied. Storage ticked the same day for the opposite reason: the
+database's volume is pinned to one node permanently by `local-path`, which was learned by
+having it land on the wrong node and fixing it while the database was still empty.
+Admission webhooks ticked because one refused a change of ours and the refusal was
+correct. ADR-0030.
 
 ## CI/CD
 ```
@@ -655,3 +663,35 @@ remains deliberately deferred and is still the largest open risk in the project.
     `requirements.txt` and fails on a difference, so a forgotten recompile is caught. The
     development tool lock file has no such check, so it can quietly fall out of step with
     the intent file beside it.
+70. **Installing an operator costs about double what its pod requests, and the difference
+    is invisible.** Measured 2026-12-31: available memory went from 1713 MB to 1067 MB for
+    an operator requesting 100 MB and a database requesting 256. On K3s the API server,
+    scheduler, controller manager and etcd are one process, so the custom resource
+    definitions, the extra objects and the watch traffic all land somewhere that is not a
+    pod and does not appear in `kubectl top`. Every capacity estimate in this repository
+    built from pod requests alone is wrong in the same direction. ADR-0030.
+71. **The database cannot be drained off its node.** CloudNativePG creates a disruption
+    budget with `minAvailable: 1`, and at one instance that is zero allowed disruptions:
+    the same wedge measured in ADR-0026, arriving by default from somebody else's
+    software. Node maintenance currently needs the budget deleted, a second instance
+    added, or a drain with eviction disabled, which for a database means killing it.
+    ADR-0030.
+72. **The operator failed its own startup probe on first install.** Exit 143 after six
+    failures of a thirty second budget, because the API server was busy ingesting the
+    eleven custom resource definitions the same manifest had just installed. It recovered
+    on the second attempt and the upstream manifest was deliberately not patched. On a
+    busier node this could flap rather than recover. ADR-0030.
+73. **Production RDS is pinned four patch releases behind the pre-production cluster.**
+    `engine_version = "18.3"` in `terraform/aws`, against 18.7 running in the lab. Minor
+    PostgreSQL releases are bug and security fixes, so production being behind its own
+    test environment is the wrong way round, and a pinned minor that nobody revisits is
+    how it happens.
+74. **Backups of the database do not exist.** Scheduled backups to object storage need the
+    Barman Cloud plugin as a separate component with its own memory cost, and MinIO is not
+    deployed yet. Until then the only copy of any data in that database is the one volume
+    on zp-w-1, on a storage class with no recycle bin. ADR-0030.
+75. **Prometheus now collects from anything that publishes a PodMonitor.** The selector was
+    widened on 2026-12-31 because the database's own monitor was being silently ignored.
+    That fixes the class of problem and removes a deliberate gate, so on a cluster where
+    more series is not free, nothing now stops a future component adding load to
+    Prometheus without anybody approving it. ADR-0030.
