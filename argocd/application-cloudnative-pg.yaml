@@ -1,0 +1,75 @@
+# Applied by hand, once, like the first one. Argo CD cannot deliver the
+# instruction that tells it what to watch, so this file sits outside every
+# watched folder. See ADR-0013.
+#
+# WHY THIS IS A SECOND APPLICATION RATHER THAN MORE FILES UNDER kubernetes/
+#
+# The zp-cluster Application watches kubernetes/ recursively and applies it the
+# ordinary way, which sends the whole object to the API server inside an
+# annotation recording what was applied. That annotation is capped at 262144
+# bytes.
+#
+# Two of CloudNativePG's custom resource definitions are 750881 and 524329
+# bytes. Putting them under kubernetes/ would fail on every sync, and the fix,
+# turning on server side apply, would change how every other object in this
+# repository is applied as a side effect of installing a database operator.
+#
+# So the operator gets its own path and its own Application, and server side
+# apply is turned on for this one only.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudnative-pg
+  namespace: argocd
+spec:
+  project: default
+
+  source:
+    repoURL: git@github.com:threejay20/zero-production.git
+    targetRevision: main
+    path: platform/cloudnative-pg
+    directory:
+      recurse: false
+      include: operator.yaml
+
+  destination:
+    server: https://kubernetes.default.svc
+    # Only used for objects that do not name a namespace themselves. Every
+    # object in the vendored manifest names its own, including the namespace
+    # the operator lives in.
+    namespace: cnpg-system
+
+  # THE OPERATOR WRITES TO ITS OWN WEBHOOK CONFIGURATION AFTER THIS IS APPLIED.
+  #
+  # Nine webhooks ship with no certificate authority bundle in the file. The
+  # operator generates a certificate and injects it at runtime, which is how it
+  # is meant to work.
+  #
+  # Without this, Argo CD compares the file against the cluster, finds nine
+  # differences it can never reconcile, and reports OutOfSync for ever. An
+  # Application that is always red teaches people to stop reading it, which
+  # costs more than the drift it was meant to catch.
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      name: cnpg-mutating-webhook-configuration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      name: cnpg-validating-webhook-configuration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle
+
+  syncPolicy:
+    automated:
+      # Put managed objects back the way the repository says.
+      selfHeal: true
+      # Deliberately OFF, same reasoning as the other Application. A deleted
+      # file or a wrong branch would become real deletions, and here that would
+      # mean removing the custom resource definitions, which takes every
+      # database defined by them with it.
+      prune: false
+    syncOptions:
+      # Required, not a preference. See the note at the top of this file.
+      - ServerSideApply=true
