@@ -8,12 +8,32 @@
 #
 # To regenerate, on Python 3.12 to match the image:
 #
-#     pip-compile --generate-hashes --strip-extras --allow-unsafe \
+#     pip-compile --no-header --generate-hashes --strip-extras --allow-unsafe \
 #         --output-file requirements.txt requirements.in
 #
 # The workflow runs the same command and fails if the result differs from what
 # is committed, so a dependency cannot change without the change appearing in a
 # diff somebody has to approve.
+#
+# MINIMUMS ONLY. NO UPPER BOUNDS.
+#
+# Changed 2026-12-31, and the reason is worth keeping.
+#
+# The first scan of the first image found 29 vulnerabilities, 5 of them
+# critical, all in Pillow, and every one of them already fixed upstream in
+# 13.0.0. This file said `pillow>=10.3,<13.0`. The cap had been written weeks
+# earlier out of ordinary caution about major versions, and by the time it
+# mattered it was the only thing standing between the application and the fix.
+#
+# An upper bound is a prediction that a future release will break you. The lock
+# file is a record of what actually got installed. The lock file is the honest
+# control: nothing moves unless somebody recompiles and commits a diff that gets
+# reviewed, and the test suite runs against the result before it ships.
+#
+# So no caps here by default. A cap gets added only after a specific major
+# version has genuinely broken this application, with a comment saying what
+# broke and when to try again, so that every cap in this file exists because of
+# something that happened rather than something somebody feared.
 #
 # WHY THERE IS ONE SET OF DEPENDENCIES AND NOT TWO.
 #
@@ -24,31 +44,31 @@
 # API will never call. Split them when the size starts to matter, and expect the
 # scanner to have opinions about Pillow either way.
 
-fastapi>=0.115,<1.0
-uvicorn[standard]>=0.30,<1.0
+fastapi>=0.115
+uvicorn[standard]>=0.30
 
 # psycopg 3 serves both the asynchronous application and the synchronous
 # migration runner, so there is one PostgreSQL driver in the image rather than
 # two with slightly different behaviour.
-sqlalchemy[asyncio]>=2.0,<2.1
-psycopg[binary]>=3.2,<4.0
-alembic>=1.13,<2.0
+sqlalchemy[asyncio]>=2.0
+psycopg[binary]>=3.2
+alembic>=1.13
 
-pydantic>=2.7,<3.0
-pydantic-settings>=2.3,<3.0
+pydantic>=2.7
+pydantic-settings>=2.3
 
 # One RabbitMQ client, used asynchronously in both processes.
-aio-pika>=9.4,<10.0
+aio-pika>=9.4
 
 # S3 compatible object storage. Talks to MinIO in the pre-production cluster and
 # to S3 in production with no code change, only a different endpoint.
-boto3>=1.34,<2.0
+boto3>=1.34
 
-pyjwt>=2.8,<3.0
-argon2-cffi>=23.1,<26.0
+pyjwt>=2.8
+argon2-cffi>=23.1
 
 # Worker only. Image handling, and the largest single source of vulnerability
-# findings in this image.
-pillow>=10.3,<13.0
+# findings in this image, which the first scan confirmed with 29 of them.
+pillow>=13.0
 
-prometheus-client>=0.20,<1.0
+prometheus-client>=0.20

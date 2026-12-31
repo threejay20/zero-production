@@ -18,6 +18,22 @@ This only works if this process is actually process one in the container. Start
 it through a shell and the shell is process one, the shell does not forward
 signals, and everything below is dead code. That is a property of the Dockerfile,
 not of this file.
+
+WHAT THIS PROCESS IS TRUSTED WITH, AND HOW LITTLE IT TRUSTS BACK.
+
+Everything it reads was uploaded by whoever held a short lived link. That link
+grants one write to one key and controls nothing about what arrives there, so
+this process treats every object as hostile input: it checks the size before
+reading it, it refuses anything that is not the one format the product uses, and
+it caps how large a picture may claim to be.
+
+Those three limits exist because of the first vulnerability scan, on 2026-12-31,
+which found twenty nine advisories in Pillow covering TIFF, PDF, FlashPix, GIF,
+APNG, metafile and font handling. None of those formats are part of this
+product, and all of them were reachable, because asking Pillow to open a file
+without saying which formats are acceptable lets it pick a decoder by sniffing
+the bytes. Upgrading Pillow fixed those particular advisories. Not handing it
+formats nobody asked for is what keeps the next set from mattering.
 """
 
 from __future__ import annotations
@@ -36,16 +52,37 @@ from sqlalchemy import select
 
 from shiftpilot import db, messaging, observability, storage
 from shiftpilot.config import get_settings
+from shiftpilot.db import SessionFactory
 from shiftpilot.models import ClockEvent, PhotoAnalysis
 from shiftpilot.observability import log, request_id_var
-from shiftpilot.db import SessionFactory
 
 logger = logging.getLogger("shiftpilot.worker")
 settings = get_settings()
 
 MAX_ATTEMPTS = 3
 
+# THE ONLY FORMAT THIS PRODUCT ACCEPTS.
+#
+# The API issues upload links for .jpg keys with a JPEG content type, so this is
+# not a restriction on anything the product does today. It is a restriction on
+# everything the product does not do, which is where the risk lives. Widening
+# this list is a decision somebody should have to make on purpose.
+ACCEPTED_FORMATS = ["JPEG"]
+
+# A small file can describe an enormous picture. Pillow has its own ceiling, but
+# it is far above anything a phone produces and it is easy to forget it exists,
+# so this one is set from configuration and is visible.
+Image.MAX_IMAGE_PIXELS = settings.max_image_pixels
+
 _shutdown = asyncio.Event()
+
+
+class PhotoRejected(Exception):
+    """The object at this key is not something this worker will process.
+
+    Separate from an ordinary failure because retrying will not help: the file
+    will be exactly as wrong in thirty seconds.
+    """
 
 
 def _fingerprint(image: Image.Image) -> str:
@@ -61,7 +98,12 @@ def _fingerprint(image: Image.Image) -> str:
     a person reviews rather than something that locks anyone out by itself.
     """
     small = image.convert("L").resize((8, 8), Image.Resampling.LANCZOS)
-    pixels = list(small.getdata())
+
+    # get_flattened_data rather than getdata, which is deprecated and disappears
+    # in Pillow 14 in October 2027. Since this repository no longer puts upper
+    # bounds on dependency versions, a routine recompile after that date would
+    # otherwise take the removal rather than a warning.
+    pixels = list(small.get_flattened_data())
     average = sum(pixels) / len(pixels)
 
     bits = 0
@@ -79,7 +121,7 @@ def _process_image(raw: bytes) -> tuple[bytes, str]:
     memory this uses is the memory the pod needs, multiplied by how many photos
     it is willing to hold at once.
     """
-    with Image.open(io.BytesIO(raw)) as image:
+    with Image.open(io.BytesIO(raw), formats=ACCEPTED_FORMATS) as image:
         image.load()
         fingerprint = _fingerprint(image)
 
@@ -125,6 +167,14 @@ async def _handle(tenant_id: uuid.UUID, clock_event_id: uuid.UUID) -> None:
         analysis.attempts += 1
         await session.commit()
 
+        # SIZE BEFORE BYTES. One cheap request, asked before reading an object of
+        # unknown length into a process with a memory limit.
+        size = await storage.object_size(event.photo_key)
+        if size > settings.max_photo_bytes:
+            raise PhotoRejected(
+                f"photo is {size} bytes, limit is {settings.max_photo_bytes}"
+            )
+
         raw = await storage.get_object_bytes(event.photo_key)
         thumbnail, fingerprint = await asyncio.to_thread(_process_image, raw)
 
@@ -164,6 +214,7 @@ async def _handle(tenant_id: uuid.UUID, clock_event_id: uuid.UUID) -> None:
             logging.INFO,
             "photo processed",
             clock_event_id=str(clock_event_id),
+            source_bytes=size,
             thumbnail_bytes=len(thumbnail),
         )
 
@@ -195,16 +246,17 @@ async def _on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
             await message.ack()
             observability.photo_jobs_handled.labels("ok").inc()
 
-        except (UnidentifiedImageError, OSError) as exc:
-            # The photo is not a usable image. Retrying will not change that, so
-            # it goes straight to the dead letter queue for someone to look at.
-            await _mark_failed(clock_event_id, f"unreadable image: {exc}")
+        except (PhotoRejected, UnidentifiedImageError, OSError) as exc:
+            # The object is too large, is not a JPEG, or is not a usable image at
+            # all. None of those improve on a second attempt, so it goes straight
+            # to the dead letter queue for somebody to look at.
+            await _mark_failed(clock_event_id, f"rejected: {exc}")
             await message.reject(requeue=False)
-            observability.photo_jobs_handled.labels("unreadable").inc()
+            observability.photo_jobs_handled.labels("rejected").inc()
             log(
                 logger,
                 logging.ERROR,
-                "photo could not be read",
+                "photo rejected",
                 clock_event_id=str(clock_event_id),
                 exc_info=True,
             )
@@ -263,7 +315,14 @@ def _install_signal_handlers(loop: asyncio.AbstractEventLoop) -> None:
 
 async def main() -> None:
     observability.configure_logging()
-    log(logger, logging.INFO, "worker starting", environment=settings.environment)
+    log(
+        logger,
+        logging.INFO,
+        "worker starting",
+        environment=settings.environment,
+        accepted_formats=ACCEPTED_FORMATS,
+        max_photo_bytes=settings.max_photo_bytes,
+    )
 
     _install_signal_handlers(asyncio.get_running_loop())
 

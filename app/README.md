@@ -8,7 +8,12 @@ never arrived.
 
 ```
 app/
-├── requirements.txt
+├── requirements.in          what was asked for, minimums only
+├── requirements.txt         what gets installed, pinned with checksums
+├── requirements-dev.in      tools, constrained by the file above
+├── requirements-dev.txt
+├── pyproject.toml           linter and test runner settings
+├── Dockerfile
 ├── alembic.ini
 ├── migrations/              schema changes, run as a Job before a rollout
 └── shiftpilot/
@@ -56,6 +61,23 @@ pressed the button at the same moment. Instead the API hands back a link valid
 for a few minutes that permits exactly one object to be written, and the bytes go
 straight from the phone to storage.
 
+## What the worker will and will not accept
+
+An upload link grants one write to one key and controls nothing about what
+arrives there, so the worker treats every object as hostile input.
+
+JPEG only. The decoder is told which formats are acceptable rather than being
+left to sniff the bytes and pick one. The first vulnerability scan of this image
+found 29 advisories in Pillow, covering TIFF, PDF, FlashPix, GIF, APNG, metafile
+and font handling, none of which this product uses and all of which were
+reachable before this restriction existed.
+
+Eight megabytes at most, checked before the object is read, because a process
+with a memory limit should not read a file of unknown length into it.
+
+Forty million pixels at most, because a small file can describe an enormous
+picture, and several of those advisories were exactly that.
+
 ## Settings
 
 Every setting is read from the environment with a `SHIFTPILOT_` prefix. The ones
@@ -70,7 +92,7 @@ at startup rather than surfacing later as a confusing failure.
 | `SHIFTPILOT_S3_BUCKET` | |
 | `SHIFTPILOT_S3_ACCESS_KEY_ID` | from a Secret |
 | `SHIFTPILOT_S3_SECRET_ACCESS_KEY` | from a Secret |
-| `SHIFTPILOT_TOKEN_SIGNING_KEY` | from a Secret |
+| `SHIFTPILOT_TOKEN_SIGNING_KEY` | from a Secret, at least 32 characters, refused at startup if shorter |
 | `SHIFTPILOT_ENVIRONMENT` | `development`, `staging` or `production` |
 | `SHIFTPILOT_LOG_LEVEL` | |
 
@@ -86,6 +108,22 @@ receiving requests without being destroyed.
 
 `/metrics` is Prometheus text. Labels are deliberately few: a tenant id or an
 employee id in a label would turn one metric into thousands of stored series.
+
+## Dependencies
+
+`requirements.in` states minimums only. `requirements.txt` is generated from it
+and pins everything with checksums, and the image installs from that with
+`--require-hashes`.
+
+There are no upper bounds, deliberately. The first scan of the first image found
+five critical vulnerabilities already fixed upstream, behind a cap written weeks
+earlier out of ordinary caution. The lock file is the control: nothing moves
+unless somebody recompiles and commits a diff that gets reviewed.
+
+```
+pip-compile --no-header --generate-hashes --strip-extras --allow-unsafe \
+    --output-file requirements.txt requirements.in
+```
 
 ## Running the schema
 
@@ -113,5 +151,5 @@ never arrived.
 No delay between retries beyond a short pause in the worker. A proper backoff
 needs a waiting queue with a time to live, or the delayed message plugin.
 
-No pinned dependency versions. The first successful build must produce a lock
-file, after which the image is built from that rather than from ranges.
+No deployment. There are no Kubernetes manifests yet, because PostgreSQL,
+RabbitMQ and MinIO have to be running in the cluster first.

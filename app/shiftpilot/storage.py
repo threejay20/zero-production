@@ -17,6 +17,13 @@ So the API hands back a short lived link that lets the client write one object t
 one key, and the bytes go from the phone to storage without passing through
 anything we have to scale. The API's memory stays flat no matter how many photos
 are in flight.
+
+WHAT THAT LINK DOES NOT CONTROL.
+
+A presigned PUT grants write access to one key for a few minutes. It does not
+limit how many bytes arrive. Whoever holds the link can put a very large file
+there, so anything that later reads the object has to check its size first
+rather than trusting that a photo is photo sized.
 """
 
 from __future__ import annotations
@@ -119,6 +126,16 @@ async def get_object_bytes(key: str) -> bytes:
 
 async def put_object_bytes(key: str, body: bytes, content_type: str) -> None:
     await asyncio.to_thread(_put_object_bytes, key, body, content_type)
+
+
+async def object_size(key: str) -> int:
+    """How many bytes are at this key.
+
+    One small request that answers a question worth asking before reading an
+    object of unknown size into memory.
+    """
+    head = await asyncio.to_thread(_head_object, key)
+    return int(head["ContentLength"])
 
 
 async def object_exists(key: str) -> bool:

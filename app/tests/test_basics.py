@@ -19,11 +19,17 @@ os.environ.setdefault("SHIFTPILOT_RABBITMQ_URL", "amqp://x:x@localhost:5672/")
 os.environ.setdefault("SHIFTPILOT_S3_BUCKET", "test")
 os.environ.setdefault("SHIFTPILOT_S3_ACCESS_KEY_ID", "test")
 os.environ.setdefault("SHIFTPILOT_S3_SECRET_ACCESS_KEY", "test")
-os.environ.setdefault("SHIFTPILOT_TOKEN_SIGNING_KEY", "test-key-not-a-real-one")
+os.environ.setdefault("SHIFTPILOT_TOKEN_SIGNING_KEY", "a-test-key-long-enough-to-satisfy-the-minimum")
 
-from PIL import Image  # noqa: E402
+from PIL import Image, UnidentifiedImageError  # noqa: E402
 
-from shiftpilot.security import TokenError, hash_pin, issue_token, read_token, verify_pin  # noqa: E402
+from shiftpilot.security import (  # noqa: E402
+    TokenError,
+    hash_pin,
+    issue_token,
+    read_token,
+    verify_pin,
+)
 from shiftpilot.worker.main import _fingerprint, _process_image  # noqa: E402
 
 
@@ -59,20 +65,45 @@ def test_a_tampered_token_is_refused():
         read_token(tampered)
 
 
-def _image(colour: tuple[int, int, int], size: tuple[int, int] = (640, 480)) -> bytes:
+def _picture(seed: int, size: tuple[int, int] = (640, 480), fmt: str = "JPEG") -> bytes:
+    """A picture with actual detail in it.
+
+    A flat colour is a bad test subject for a fingerprint: every pixel equals the
+    average, so the result is sixty four identical bits whatever colour you
+    choose, and a broken implementation would pass. This draws a gradient so the
+    bits mean something.
+    """
+    image = Image.new("RGB", size)
+    pixels = image.load()
+    for y in range(size[1]):
+        for x in range(size[0]):
+            pixels[x, y] = ((x + seed) % 256, (y * 2 + seed) % 256, (x * y + seed) % 256)
+
     buffer = io.BytesIO()
-    Image.new("RGB", size, colour).save(buffer, format="JPEG")
+    image.save(buffer, format=fmt)
     return buffer.getvalue()
 
 
 def test_the_same_picture_gives_the_same_fingerprint():
-    with Image.open(io.BytesIO(_image((40, 90, 160)))) as first:
-        with Image.open(io.BytesIO(_image((40, 90, 160)))) as second:
-            assert _fingerprint(first) == _fingerprint(second)
+    raw = _picture(0)
+    with Image.open(io.BytesIO(raw)) as first, Image.open(io.BytesIO(raw)) as second:
+        assert _fingerprint(first) == _fingerprint(second)
+
+
+def test_a_fingerprint_is_not_all_one_value():
+    with Image.open(io.BytesIO(_picture(0))) as image:
+        result = _fingerprint(image)
+    assert result not in ("0000000000000000", "ffffffffffffffff")
+
+
+def test_different_pictures_give_different_fingerprints():
+    with Image.open(io.BytesIO(_picture(0))) as first:
+        with Image.open(io.BytesIO(_picture(120))) as second:
+            assert _fingerprint(first) != _fingerprint(second)
 
 
 def test_processing_produces_a_smaller_picture():
-    original = _image((200, 120, 60), size=(1600, 1200))
+    original = _picture(7, size=(1600, 1200))
     thumbnail, fingerprint = _process_image(original)
 
     assert len(thumbnail) < len(original)
@@ -82,6 +113,18 @@ def test_processing_produces_a_smaller_picture():
         assert max(result.size) <= 256
 
 
+def test_only_jpeg_is_accepted():
+    """Formats the product does not use are refused rather than decoded.
+
+    Every advisory found in the first image scan was in a decoder for a format
+    this application never handles. Refusing them is what keeps the next set of
+    advisories from being reachable.
+    """
+    for unwanted in ("PNG", "TIFF", "BMP", "GIF"):
+        with pytest.raises(UnidentifiedImageError):
+            _process_image(_picture(0, size=(64, 64), fmt=unwanted))
+
+
 def test_rubbish_is_rejected_rather_than_guessed_at():
-    with pytest.raises(Exception):
+    with pytest.raises(UnidentifiedImageError):
         _process_image(b"this is not an image")

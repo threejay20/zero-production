@@ -65,7 +65,17 @@ class Settings(BaseSettings):
     # The key the API signs its own tokens with. Supplied from a Secret. There is
     # no default, because a default would ship a signing key in the image and
     # every deployment in the world would share it.
-    token_signing_key: str
+    #
+    # THE LENGTH IS ENFORCED HERE BECAUSE NOTHING ELSE ENFORCES IT.
+    #
+    # PyJWT warns about a key shorter than 32 bytes and then signs with it
+    # anyway. A warning in a log nobody reads is not a control, and a short key
+    # is the difference between a signature somebody has to steal and one they
+    # can work out. Found 2026-12-31, from a warning in the test output.
+    #
+    # Minimum 32 characters, which for a key generated as ASCII is 32 bytes.
+    # Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"
+    token_signing_key: str = Field(min_length=32)
     token_ttl_seconds: int = 60 * 60 * 12
 
     # How long an upload link stays valid. Short, because it grants write access
@@ -79,6 +89,23 @@ class Settings(BaseSettings):
     # scarce resource on these nodes. Raise it only with a measurement.
     worker_prefetch: int = Field(default=1, ge=1, le=64)
     thumbnail_max_pixels: int = 256
+
+    # TWO LIMITS ON WHAT A WORKER WILL ACCEPT, BOTH ADDED 2026-12-31.
+    #
+    # An upload link grants write access to one key and says nothing about how
+    # many bytes may go there. Without the first limit, anyone holding a link can
+    # put a multi-gigabyte file at it and the worker will read the whole thing
+    # into memory, on a node with a few hundred megabytes spare.
+    #
+    # The second is the decompression bomb defence: a small file can describe an
+    # enormous picture, and several of the advisories found in the first scan
+    # were exactly that. Pillow carries its own default, which is both higher
+    # than anything this product needs and invisible until it fires.
+    #
+    # Eight megabytes and forty million pixels are generous for a photograph
+    # taken on a phone, and both are small enough to be survivable.
+    max_photo_bytes: int = 8 * 1024 * 1024
+    max_image_pixels: int = 40_000_000
 
 
 @lru_cache(maxsize=1)
