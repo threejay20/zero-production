@@ -98,7 +98,6 @@ zero-production/
   helm/                  chart values, input to Helm rather than Kubernetes objects
   kubernetes/            manifests, the path Argo CD watches
   scripts/               backup and fault injection
-  sprints/               phase-by-phase work records
   terraform/
     lab/                 the five Helm releases running on the homelab
     aws/                 modules and environments for the reference architecture

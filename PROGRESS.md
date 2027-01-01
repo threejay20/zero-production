@@ -4,7 +4,7 @@ Legend: `[ ]` not started, `[~]` in progress, `[x]` complete and demonstrated.
 A box is ticked only when the capability has been **demonstrated in the running system**,
 not when it has been configured.
 
-Last updated: 2026-11-17, end of Sprint 12.
+Last updated: 2027-01-01, after Sprint 12.
 
 ## STARTUP
 ```
@@ -12,14 +12,14 @@ Last updated: 2026-11-17, end of Sprint 12.
 [x] Technical requirements
 [x] Non-functional requirements
 [~] Architecture                     homelab measured and corrected, AWS network, EKS and database written as Terraform, rest still high level
-[x] Technology decisions             selected, justified, ADR-0005 to ADR-0023 written
+[x] Technology decisions             selected, justified, ADR-0005 to ADR-0030 written
 [x] Documentation strategy
 [ ] Environment strategy             ADR-0003
 [~] Naming conventions               in use since the first node, ADR-0004 unwritten
 [ ] Tagging strategy                 ADR-0004
 [x] Git strategy
 [x] Repository strategy
-[~] Architecture Decision Records    0001 in charter, 0005 to 0021 written, 0002 to 0004 outstanding
+[~] Architecture Decision Records    0001 in charter, 0005 to 0030 written, 0002 to 0004 outstanding
                                      0010 supersedes the ingress decision in 0006
 ```
 
@@ -30,12 +30,12 @@ Last updated: 2026-11-17, end of Sprint 12.
 [x] Virtualization                   VMs, clones, snapshots, raw VT-x diagnosis and fix
 [x] Networking                       two adapters, static host-only, node name resolution, MetalLB layer 2
 [ ] Docker                           containerd runs under K3s, never driven directly
-[~] Storage                          LVM done, one PersistentVolume in use, no backups
+[~] Storage                          LVM done, two PersistentVolumes in use, neither backed up
 [~] DNS                              CoreDNS in cluster, /etc/hosts between nodes, no DNS server for clients
 [x] TLS                              private CA, cert-manager, valid chain in the browser, HTTP redirected
 [x] Firewall                         ufw on both nodes, cluster ports, forward policy verified
 [x] SSH                              keys, agent, hardening, publickey-only proven
-[~] Backups                          etcd snapshot at shutdown, checksum-verified off the VM, never restored
+[x] Backups                          etcd snapshot at shutdown, checksum-verified off the VM, restored once 2026-12-30
 ```
 
 ## TERRAFORM
@@ -47,13 +47,13 @@ Last updated: 2026-11-17, end of Sprint 12.
 Terraform v1.17.0 owns all five Helm releases, adopted rather than rebuilt, with no pod
 restarted. State lives in S3 with versioning and locking, not on the laptop. The AWS
 reference architecture is four modules called by three environments, planned against a
-real account and never applied: 37 resources for development and staging, 48 for
-production. Environments stay at in progress because nothing has ever been promoted
-through them. ADR-0017 to ADR-0023.
+real account and never applied: 65 resources each for development and staging, 76 for
+production, 206 in total. Environments stay at in progress because nothing has ever been
+promoted through them. ADR-0017 to ADR-0025.
 
 The AWS side is now two layers. `terraform/aws/environments/` builds the network, cluster
-and database. `terraform/aws/platform/` installs the load balancer controller into a
-cluster that already exists, with its own state and its own apply, because a provider
+and database. `terraform/aws/platform/` installs the load balancer controller and Karpenter
+into a cluster that already exists, with its own state and its own apply, because a provider
 cannot be configured from a cluster the same run is still creating. **The platform layer
 is the first thing in this repository that cannot be checked with a plan**, since its data
 sources read a cluster that has never been built. `terraform validate` is all it gets.
@@ -91,7 +91,8 @@ correct. ADR-0030.
 Lint, a lock-file drift check and tests run on every pull request. The image is built,
 scanned and published to GitHub's registry from main only, with immutable tags derived
 from the commit. **CD stays empty**: nothing deploys, because the manifests do not exist
-until PostgreSQL, RabbitMQ and MinIO are running. ADR-0029.
+until RabbitMQ and MinIO are running. PostgreSQL has been since 2026-12-31. ADR-0029,
+ADR-0030.
 
 ## SECURITY
 ```
@@ -224,7 +225,8 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 
 ## Current position
 
-**Sprint 11 complete. Phase 3, infrastructure as code, with the AWS reference architecture begun.**
+**Sprint 12 complete. The AWS reference architecture is written and planned, and the first
+application is built but not yet deployed.**
 
 Running: a two-node K3s v1.36.4+k3s1 cluster on zp-cp-1 (192.168.56.11) and
 zp-w-1 (192.168.56.12), both now allocated 2560 MB, with embedded etcd and servicelb
@@ -347,12 +349,20 @@ keyed on zone with the hard strength, which is what three availability zones mak
 affordable. What it does not do is repair a spread that has already drifted, which is
 gap 60. ADR-0027.
 
-**Next:** the restore test, which has been the oldest open risk since September and is the
-only one where the honest answer today is that backups are taken and have never been
-proven to work.
-Then object storage for clock-in photos, which is the second user of pod identities, and
-DNS and certificates, which are the two gaps left in the request path. The restore test
-remains deliberately deferred and is still the largest open risk in the project.
+The application now exists. ShiftPilot's API, its photo worker and its database schema were
+written on 2026-12-30, and a pipeline checks, builds, scans and publishes the image. Nothing
+runs it yet. ADR-0029.
+
+Its database is running. PostgreSQL 18 is managed by the CloudNativePG operator, as one
+instance on the worker node, in a namespace that enforces the restricted pod security
+standard. ADR-0030.
+
+**Next:** RabbitMQ and MinIO in the cluster, which are the last two things ShiftPilot needs
+before it can be deployed, and then the manifests and the promotion step that deploy it.
+After that, the restore onto a freshly built machine, which is now the largest untested part
+of recovery (gap 61), and backups of the database itself (gap 74). On the AWS side, object
+storage for clock-in photos, which is the second user of pod identities, and DNS and
+certificates, which are the two gaps left in the request path.
 
 **Known gaps, carried forward:**
 
@@ -385,9 +395,11 @@ remains deliberately deferred and is still the largest open risk in the project.
     ADR-0014. This one cannot, because the encrypted file would live in the repository
     Argo CD cannot read without it. That part is inherent and will remain until the
     cluster authenticates rather than holds a key.
-14. Only the `kubernetes` folder is managed by Argo CD. Traefik, cert-manager, MetalLB
-    and Argo CD itself were installed with Helm by hand. Their settings are in git;
-    their installation is not. This is partial GitOps and should be described that way.
+14. Argo CD manages the `kubernetes` folder and the database operator, and not the rest of
+    the platform. **Narrowed since it was written:** Traefik, Argo CD and three other Helm
+    releases are now owned by Terraform (ADR-0017). cert-manager and MetalLB are still
+    installed by hand, which is gap 42. This is partial GitOps and should be described
+    that way.
 15. Argo CD's ApplicationSet controller is disabled by scaling it to zero, because the
     chart no longer offers a switch. A future chart version could quietly restore it.
 16. Rebuilding the cluster requires applying `argocd/application.yaml` and the
@@ -492,12 +504,10 @@ remains deliberately deferred and is still the largest open risk in the project.
     not high availability. On 2026-09-15 that warning became a 35 second outage from an
     event that a real cluster handles as a failover. This is the clearest example in the
     project of the difference between simulated and real high availability.
-38. **No restore has ever been attempted, and this is the largest open risk here.**
-    Seven verified etcd snapshots exist. Not one has been read back. Until a restore
-    happens, "we have backups" is a belief about seven files, RTO is unknown, and the
-    rebuild runbook can only be written from imagination. **Deliberately deferred on
-    2026-11-07 to the end of the project rather than skipped**, which is recorded so the
-    deferral stays visible instead of quietly becoming done.
+38. ~~**No restore has ever been attempted, and this is the largest open risk here.**~~
+    **Closed 2026-12-30.** A snapshot was restored on zp-cp-1 and proven to be a restore
+    rather than a restart. It took thirty-one and a half minutes and produced the runbook.
+    What replaces it is narrower: the restore onto a rebuilt machine, gap 61. ADR-0028.
 39. ~~**The Terraform state file is on one disk with no backup.**~~ **Closed 2026-11-07,
     same day it was opened.** State now lives in S3 at
     `zp-terraform-state-kavira/lab/terraform.tfstate` with versioning on, so every
@@ -518,7 +528,7 @@ remains deliberately deferred and is still the largest open risk in the project.
 41. **The sealed-secrets key backup is stale.** Two keys exist, 55 and 12 days old, and
     the September copy saved beside `Lab_info.txt` holds only the first. Everything
     sealed so far is still recoverable; anything sealed from now on is not covered by
-    that file. The etcd snapshot captures both automatically, which makes gap 38 more
+    that file. The etcd snapshot captures both automatically, which makes gap 61 more
     urgent rather than less.
 42. **cert-manager and MetalLB are outside Terraform.** They went in with
     `kubectl apply -f` and have no Helm release to adopt. Bringing them in means
@@ -564,9 +574,11 @@ remains deliberately deferred and is still the largest open risk in the project.
     nobody here had checked. It does not generalise: a signal means only what the program
     catching it decides, and an image that runs its command through a shell never
     delivers the signal to the application at all. So this is now a standing requirement
-    on every application rather than a missing platform feature, and ShiftPilot has none
-    of it. ADR-0025's five minute consolidation delay stays until a real application
-    satisfies the rule. ADR-0009, ADR-0025, ADR-0026.
+    on every application rather than a missing platform feature. ShiftPilot's worker was
+    written on 2026-12-30 to catch the signal and finish the message in hand, and that has
+    never been exercised in the cluster because nothing deploys it yet. ADR-0025's five
+    minute consolidation delay stays until a real application satisfies the rule.
+    ADR-0009, ADR-0025, ADR-0026.
 58. **The load test cannot see the failure that is left.** The lab workload answers in
     about a millisecond, so at ten requests a second a pod is mid-request roughly one
     percent of the time and almost nothing is ever caught in flight. A real API call
@@ -604,7 +616,8 @@ remains deliberately deferred and is still the largest open risk in the project.
     Rename either one at the source and nothing fails loudly: Karpenter starts with
     interruption handling silently disabled, or cannot launch a node at all. A remote state
     backend turns both into references. ADR-0018, ADR-0025.
-54. **Graviton is left on the table until CI exists.** Karpenter is restricted to Intel and
+54. **Graviton is left on the table until CI builds for both architectures.** CI has existed
+    since 2026-12-31 and builds for one. Karpenter is restricted to Intel and
     AMD machines because nothing builds container images for two processor architectures.
     That is roughly twenty percent of the compute bill, deferred as a requirement on the
     CI work rather than forgotten. ADR-0025.
@@ -639,8 +652,8 @@ remains deliberately deferred and is still the largest open risk in the project.
     the restore and not much longer, and nothing prunes them.
 64. **The pipeline publishes and nothing deploys.** An image reaches the registry and stops
     there. The step that writes a new tag into a manifest cannot be written until manifests
-    exist, and manifests cannot be written until PostgreSQL, RabbitMQ and MinIO are running
-    in the cluster. ADR-0029.
+    exist, and manifests cannot be written until RabbitMQ and MinIO are running in the
+    cluster. PostgreSQL has been since 2026-12-31. ADR-0029, ADR-0030.
 65. **Nothing has ever pulled the published image.** It is public, which was chosen so the
     cluster would need no credential, but that is an assumption until something with no
     GitHub login successfully pulls it. The honest test is `crictl pull` on a node, because

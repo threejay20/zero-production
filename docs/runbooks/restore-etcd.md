@@ -4,7 +4,7 @@ Status: tested 2026-12-30 on zp-cp-1, restoring onto the machine that took the
 snapshot. The rebuild case, restoring onto a freshly built machine, has not been
 tested. See "What this runbook does not cover".
 
-Measured recovery time with this runbook in hand: about five minutes.
+Estimated recovery time with this runbook in hand: about five minutes, not yet timed.
 Measured recovery time without it, on the same cluster, the same day, by the
 person who built it: thirty-one and a half minutes, of which roughly ninety
 seconds was the restore and the rest was finding out that the published
