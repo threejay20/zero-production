@@ -94,3 +94,5 @@ tfplan
 #
 # Check before committing:  git check-ignore -v .private/anything.md
 .private/
+# A decision record about encrypted secrets, not a secret.
+!docs/decisions/ADR-0014-sealed-secrets.md
