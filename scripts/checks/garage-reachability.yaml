@@ -1,0 +1,129 @@
+# Proves the application can actually use the object store.
+#
+# NOT delivered by Argo CD, which is why it lives outside the kubernetes folder.
+# A Job inside that folder would be re-run on every sync forever. Run it by hand:
+#
+#   kubectl apply -f scripts/checks/garage-reachability.yaml
+#   kubectl wait --for=condition=complete job/garage-reachability -n shiftpilot --timeout=120s
+#   kubectl logs job/garage-reachability -n shiftpilot
+#   kubectl delete -f scripts/checks/garage-reachability.yaml
+#
+# It runs in the shiftpilot namespace on purpose. "Garage is running" and "the
+# application can use Garage" are different claims, and only the second one
+# matters. This crosses the namespace boundary, resolves the service by its full
+# name, signs a real request with the real credentials, and writes and reads a
+# real object.
+#
+# The region is the thing most likely to be wrong. Garage signs against the
+# region in its own settings file, and a mismatch produces a signature failure
+# with no mention of regions anywhere.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: garage-reachability
+  namespace: shiftpilot
+  labels:
+    app.kubernetes.io/name: garage-reachability
+    app.kubernetes.io/part-of: shiftpilot
+spec:
+  # No retries. A check that retries hides an intermittent failure, which is the
+  # most interesting kind.
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: garage-reachability
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        workload: general
+
+      # This namespace enforces the restricted standard, and a pod started with
+      # kubectl run would be refused outright. Stating it here is both what makes
+      # the check run at all and a demonstration of what that enforcement costs.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: check
+          # Not pinned by digest, deliberately. This is a throwaway check run by
+          # hand rather than a deployed component, and pinning it would mean
+          # updating this file to run a test.
+          image: docker.io/amazon/aws-cli:latest
+          imagePullPolicy: IfNotPresent
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+
+          env:
+            # The aws command reads these names, the application reads its own.
+            # Same two values out of the same sealed secret.
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: shiftpilot-storage
+                  key: SHIFTPILOT_S3_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: shiftpilot-storage
+                  key: SHIFTPILOT_S3_SECRET_ACCESS_KEY
+            - name: AWS_DEFAULT_REGION
+              value: garage
+            # Stops the command spending its first seconds asking a metadata
+            # service that does not exist here for credentials it already has.
+            - name: AWS_EC2_METADATA_DISABLED
+              value: "true"
+            - name: HOME
+              value: /tmp
+
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              E=http://garage.garage.svc.cluster.local:3900
+
+              echo '--- 1. does the name resolve and the port answer ---'
+              aws --endpoint-url $E s3 ls
+
+              echo '--- 2. write an object ---'
+              echo hello-from-shiftpilot > /tmp/probe.txt
+              aws --endpoint-url $E s3 cp /tmp/probe.txt s3://shiftpilot-photos/reachability-check.txt
+
+              echo '--- 3. read it back ---'
+              aws --endpoint-url $E s3 cp s3://shiftpilot-photos/reachability-check.txt -
+
+              echo '--- 4. ask how big it is ---'
+              aws --endpoint-url $E s3api head-object --bucket shiftpilot-photos --key reachability-check.txt
+
+              echo '--- 5. delete it ---'
+              aws --endpoint-url $E s3 rm s3://shiftpilot-photos/reachability-check.txt
+
+              echo '--- 6. is /health open without a token ---'
+              curl -s -o /dev/null -w 'health status: %{http_code}\n' \
+                http://garage.garage.svc.cluster.local:3903/health || echo 'curl unavailable in this image'
+
+              echo '--- all checks passed ---'
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi
