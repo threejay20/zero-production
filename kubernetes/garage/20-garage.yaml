@@ -213,33 +213,44 @@ spec:
             # failed upload would be a poor way to learn it.
             readOnlyRootFilesystem: true
 
-          # DELIBERATELY CRUDE, AND TEMPORARY.
+          # VERIFIED BEFORE BEING TRUSTED.
           #
-          # The right check is an HTTP request to /health on the admin port,
-          # which is what that endpoint exists for. It is not used here because
-          # it has not been verified by hand on this version, and today already
-          # demonstrated what an unverified check costs: a perfectly healthy
-          # service killed every five minutes.
+          # These began as "is the port open", which is weak and true, because
+          # putting an unverified check in front of traffic is what killed a
+          # perfectly healthy broker every five minutes earlier the same day.
           #
-          # So these ask only whether the port is open, which is weak and true.
-          # Once /health has been called with curl and seen to answer without a
-          # credential, readiness moves to it. Gap 80.
+          # On 2027-01-02 /health was called from another namespace with no
+          # credential and answered 200, so it is now what decides readiness.
+          # It is a real answer rather than a proxy for one: Garage returns 200
+          # when it has enough nodes to satisfy its replication factor, which is
+          # the actual question, where an open port only means a process exists.
+          #
+          # timeoutSeconds is stated on all three. One second is genuinely
+          # enough for an HTTP request to a local port, unlike the broker's
+          # check which starts a second runtime, and it is written down so the
+          # next reader knows the difference was considered.
           startupProbe:
-            tcpSocket:
-              port: s3
+            httpGet:
+              path: /health
+              port: admin
             periodSeconds: 5
+            timeoutSeconds: 3
             failureThreshold: 24
 
           readinessProbe:
-            tcpSocket:
-              port: s3
+            httpGet:
+              path: /health
+              port: admin
             periodSeconds: 10
+            timeoutSeconds: 3
             failureThreshold: 3
 
           livenessProbe:
-            tcpSocket:
-              port: s3
+            httpGet:
+              path: /health
+              port: admin
             periodSeconds: 30
+            timeoutSeconds: 3
             failureThreshold: 3
 
       volumes:
