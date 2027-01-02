@@ -166,10 +166,24 @@ spec:
               subPath: enabled_plugins
               readOnly: true
 
+          # MEASURED, NOT ESTIMATED.
+          #
+          # 2027-01-02, settled, agreed by two independent measurements: kubectl
+          # top reported 120Mi and the broker's own resident memory metric
+          # reported 122.7 MiB. The original request of 256Mi was over double
+          # that, and a request is a reservation the scheduler honours whether
+          # or not it is used, so the excess was taking up room that object
+          # storage and the worker need.
+          #
+          # The cost of cutting it: a pod using more than its request is
+          # evicted earlier when the node comes under memory pressure, and a
+          # broker holding undelivered messages is a poor thing to evict. The
+          # proper answer to that is a PriorityClass rather than an inflated
+          # request, which is tracked as gap 77.
           resources:
             requests:
               cpu: 100m
-              memory: 256Mi
+              memory: 160Mi
             limits:
               # No CPU limit. Throttling a broker turns into unexplained
               # latency in everything that publishes to it, which is far harder

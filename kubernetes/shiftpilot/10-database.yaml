@@ -15,10 +15,11 @@ metadata:
   name: shiftpilot-db
   namespace: shiftpilot
 spec:
-  # One for now. A second instance costs roughly another 256 MB and buys a
-  # failover that can actually be demonstrated, and it gets added once every
-  # other component is deployed and the real numbers are known rather than
-  # estimated.
+  # One for now. A second instance buys a failover that can actually be
+  # demonstrated, and gets added once every other component is deployed. The
+  # cost is now known rather than estimated: the first instance settled at 76Mi
+  # against a 192Mi reservation, so a second reserves another 192Mi and will
+  # probably use well under it.
   instances: 1
 
   # BOTH A TAG AND A DIGEST, AND THE OPERATOR REQUIRES IT.
@@ -100,10 +101,24 @@ spec:
     # rather than a reservation.
     size: 8Gi
 
+  # MEASURED, NOT ESTIMATED.
+  #
+  # 2027-01-02: kubectl top reported 76Mi settled, against a request of 256Mi.
+  # A request is a reservation the scheduler honours whether or not it is used,
+  # and zp-w-1 had 87 percent of its memory booked while using 77 percent, so
+  # the excess was blocking work that has not been deployed yet.
+  #
+  # Cut to 192Mi rather than to the measured figure, because 76Mi is an idle
+  # database. max_connections is 40 and each backend costs memory, so the
+  # working figure under load is considerably higher and is not yet known.
+  #
+  # The cost: a pod using more than its request is evicted earlier when the
+  # node comes under memory pressure. The proper answer is a PriorityClass
+  # rather than an inflated request. Tracked as gap 77.
   resources:
     requests:
       cpu: 200m
-      memory: 256Mi
+      memory: 192Mi
     limits:
       # No CPU limit, deliberately. A limit on processor time throttles rather
       # than refuses, and a throttled database turns into slow queries
