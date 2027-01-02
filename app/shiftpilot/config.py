@@ -49,17 +49,34 @@ class Settings(BaseSettings):
     rabbitmq_url: str
     photo_queue_name: str = "shiftpilot.photo.analyse"
 
-    # S3 compatible storage. In the pre-production cluster this points at MinIO.
-    # In production it is left unset so boto3 resolves the real AWS endpoint.
+    # S3 compatible storage. In the pre-production cluster this points at Garage,
+    # at http://garage.garage.svc.cluster.local:3900. In production it is left
+    # unset so boto3 resolves the real AWS endpoint.
+    #
+    # Changed from MinIO on 2027-01-02: MinIO's open source edition was archived
+    # in February 2026 and has had no security patches since. ADR-0033.
     s3_endpoint_url: str | None = None
-    s3_region: str = "us-east-1"
+
+    # NO DEFAULT, AND THAT IS THE POINT.
+    #
+    # This differs per environment, which by this file's own rule means it must
+    # be stated. It used to default to us-east-1, which is wrong in every
+    # environment this platform has: Garage signs against the region named in
+    # its own settings file, and production names a real AWS region.
+    #
+    # A mismatch here does not produce a message about regions. The signature
+    # simply fails to match and the request is rejected, which is an expensive
+    # thing to debug from the other end.
+    s3_region: str
+
     s3_bucket: str
     s3_access_key_id: str
     s3_secret_access_key: str
 
-    # MinIO is reached by a service name with no DNS style bucket hosting, so
-    # paths rather than subdomains. Real S3 prefers the opposite and will work
-    # either way.
+    # Garage is reached by a service name, and bucket-per-subdomain addressing
+    # would need a wildcard DNS name and a certificate for every bucket. So
+    # paths rather than subdomains. Real S3 prefers the opposite and accepts
+    # either.
     s3_force_path_style: bool = True
 
     # The key the API signs its own tokens with. Supplied from a Secret. There is

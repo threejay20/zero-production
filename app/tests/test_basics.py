@@ -17,6 +17,7 @@ import pytest
 os.environ.setdefault("SHIFTPILOT_DATABASE_URL", "postgresql+psycopg://x:x@localhost/x")
 os.environ.setdefault("SHIFTPILOT_RABBITMQ_URL", "amqp://x:x@localhost:5672/")
 os.environ.setdefault("SHIFTPILOT_S3_BUCKET", "test")
+os.environ.setdefault("SHIFTPILOT_S3_REGION", "garage")
 os.environ.setdefault("SHIFTPILOT_S3_ACCESS_KEY_ID", "test")
 os.environ.setdefault("SHIFTPILOT_S3_SECRET_ACCESS_KEY", "test")
 os.environ.setdefault("SHIFTPILOT_TOKEN_SIGNING_KEY", "a-test-key-long-enough-to-satisfy-the-minimum")
