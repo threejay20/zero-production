@@ -191,10 +191,17 @@ spec:
           # Boot takes fifteen to thirty seconds. The startup probe holds the
           # liveness probe off until the broker answers once, so a slow start is
           # never mistaken for a dead broker.
+          #
+          # timeoutSeconds is stated because it defaults to 1, and this check
+          # starts a second Erlang runtime to ask the question, which takes
+          # several seconds. Left at the default it can never pass, and the
+          # symptom is a broker that is killed and restarted every five minutes
+          # with nothing in its log to explain why.
           startupProbe:
             exec:
               command: ["rabbitmq-diagnostics", "-q", "ping"]
             periodSeconds: 10
+            timeoutSeconds: 15
             failureThreshold: 30
 
           # Cheap, and runs often. "Is the port accepting connections" is the
