@@ -62,11 +62,11 @@ sources read a cluster that has never been built. `terraform validate` is all it
 ```
 [~] Fundamentals              [~] Architecture           [~] Control plane
 [x] Worker nodes              [x] Pods                   [x] Deployments
-[x] ReplicaSets               [~] StatefulSets           [x] DaemonSets
+[x] ReplicaSets               [x] StatefulSets           [x] DaemonSets
 [ ] Jobs                      [x] Services               [~] DNS
 [~] CNI                       [x] Ingress                [x] NetworkPolicies
 [x] Storage                   [x] PersistentVolumes      [x] PersistentVolumeClaims
-[ ] CSI                       [ ] ConfigMaps             [x] Secrets
+[ ] CSI                       [x] ConfigMaps             [x] Secrets
 [ ] RBAC                      [ ] ServiceAccounts        [x] Pod security
 [x] Helm                      [x] GitOps                 [x] Argo CD
 [x] Monitoring                [ ] Logging                [ ] Tracing
@@ -81,6 +81,12 @@ database's volume is pinned to one node permanently by `local-path`, which was l
 having it land on the wrong node and fixing it while the database was still empty.
 Admission webhooks ticked because one refused a change of ours and the refusal was
 correct. ADR-0030.
+
+StatefulSets and ConfigMaps moved to ticked on 2027-01-02 with the message broker, which is
+a StatefulSet written here rather than produced by an operator or a chart, and which takes
+its settings and its plugin list from two individually mounted ConfigMap files. Mounted as
+single files on purpose: the image writes generated configuration into the same directory on
+every boot, and mounting a directory over it stops the broker starting. ADR-0031.
 
 ## CI/CD
 ```
@@ -223,13 +229,16 @@ A tick without evidence is a claim. These are the demonstrations behind them.
 | 2026-11-13 | **A plan does not check that a version exists.** `terraform plan` would have accepted any Kubernetes version string, because that is only validated when a cluster is created, which in this track is never. The version was checked by asking AWS directly with `aws eks describe-cluster-versions` before it was written down. A plan proves the configuration is well formed and proves less than it appears to |
 | 2026-11-13 | **A plan with the right count and the wrong content.** The staging environment was copied from development and planned `20 to add`, exactly the expected number, while still carrying development's address range and a project tag mangled by a find-and-replace. The validation rules passed too, because the range was a perfectly valid /16. **No tool can know that a valid range belongs to another environment.** Only reading the plan against the decision table caught it. Checking the summary line is necessary and not sufficient |
 
+| 2027-01-02 | **A pod's name is stable and the pod behind it is not.** The broker was failing a startup check whose time limit had been left at the one-second default, and the fix was pushed. Twenty minutes later the pod's own definition was read back and already carried the fix, from which it was concluded that the fix had landed and the cause lay elsewhere. It had landed, into a **replacement pod created three minutes earlier** under the same name. The conclusion drawn from reading it was wrong, and the first diagnosis had been right all along. The three fields that say whether it is still the same pod are its start time, its restart count and its `controller-revision-hash`, and none of them were checked |
+| 2027-01-02 | **Five minutes is a number that means two different things, and it was read as one.** A restart every five minutes was attributed to a startup check, because thirty failures ten seconds apart is exactly five minutes. Evidence said otherwise: the previous container exited 255 with reason `Unknown`, and both pods in the namespace logged `SandboxChanged` within one second of each other, which is the node having been shut down and started again by `Stop-LabMode` and `Start-LabMode`. The same cause explains an earlier restart that morning which was also put down to probes. **The check did time out once under boot contention, and the thirty-failure budget absorbed it** — so the hypothesis was right about the mechanism, wrong about the cause, and the coincidence of the interval is what made it convincing |
+
 ## Current position
 
 **Sprint 12 complete. The AWS reference architecture is written and planned, and the first
 application is built but not yet deployed.**
 
 Running: a two-node K3s v1.36.4+k3s1 cluster on zp-cp-1 (192.168.56.11) and
-zp-w-1 (192.168.56.12), both now allocated 2560 MB, with embedded etcd and servicelb
+zp-w-1 (192.168.56.12), allocated 2560 MB and 3584 MB respectively, with embedded etcd and servicelb
 disabled. MetalLB v0.16.1 hands out 192.168.56.20 to .30 in layer 2 mode. Traefik
 v3.7.13 holds 192.168.56.21. cert-manager v1.21.1 runs a private certificate
 authority. `https://shiftpilot.lab` serves a two-replica nginx Deployment over a
@@ -708,3 +717,22 @@ certificates, which are the two gaps left in the request path.
     That fixes the class of problem and removes a deliberate gate, so on a cluster where
     more series is not free, nothing now stops a future component adding load to
     Prometheus without anybody approving it. ADR-0030.
+76. **The broker's root filesystem is writable.** Every other container added recently runs
+    with a read-only root filesystem. RabbitMQ's image generates configuration into
+    `/etc/rabbitmq` on every start, which is why the image leaves that directory
+    world-writable, so a read-only root would stop it booting. The fix is writable mounts
+    over `/etc/rabbitmq` and `/tmp`, which is worth doing now that the broker is known to
+    work. ADR-0031.
+77. **Nothing says what to kill last.** The broker and database reservations were cut to what
+    they were measured using, which frees reservable space and makes both of them earlier
+    candidates for eviction when a node comes under memory pressure, because Kubernetes
+    evicts pods using more than they reserved. A broker holding undelivered messages and a
+    database with one copy are the two worst things on this cluster to evict. No
+    PriorityClass exists to say so. ADR-0032.
+78. **Argo CD reporting Synced does not mean the change has happened.** On 2027-01-02 Argo CD
+    applied a changed StatefulSet in five seconds, by its own timestamps, and the pod built
+    from it was not replaced for twenty-three minutes. The suspected cause is that a
+    StatefulSet will not tear down a pod to update it while that pod is unhealthy, and the
+    old pod was failing its startup check. That is a suspicion and not a finding. Until it is
+    understood, the delay between a fix being delivered and a fix existing is unknown, which
+    matters for any incident whose remedy is a push. ADR-0031.
