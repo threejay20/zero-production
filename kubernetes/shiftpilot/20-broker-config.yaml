@@ -1,0 +1,53 @@
+# Configuration for ShiftPilot's message broker.
+#
+# Kept out of the StatefulSet so that changing a setting is a change to one
+# small file rather than to the thing that runs the broker.
+#
+# Mounted one file at a time, not as a directory. The image's start-up script
+# writes generated configuration into /etc/rabbitmq itself, which is why the
+# image leaves that directory world-writable. Mounting a directory over it
+# would take that ability away and the broker would not start.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shiftpilot-broker-config
+  namespace: shiftpilot
+  labels:
+    app.kubernetes.io/name: shiftpilot-broker
+    app.kubernetes.io/part-of: shiftpilot
+data:
+  rabbitmq.conf: |
+    # Accept application connections on the standard AMQP port.
+    listeners.tcp.default = 5672
+
+    # Refuse new publishes once the broker is holding this much, which is well
+    # under the container's 512Mi ceiling. A broker that refuses work is a
+    # problem you can read in a log. A broker killed for running out of memory
+    # takes its unflushed messages with it.
+    vm_memory_high_watermark.absolute = 300MB
+
+    # The same protection for disk. Below this much free space on the node,
+    # publishes are refused rather than filling the disk that etcd and every
+    # container image also live on.
+    disk_free_limit.absolute = 500MB
+
+    # Report metrics per queue rather than as one total. Needed later to scale
+    # the worker on how deep its queue is, which cannot be done from a single
+    # aggregate number. Cheap here because there are three queues.
+    prometheus.return_per_object_metrics = true
+
+    # Log to the container's output, not to a file. Anything written to a file
+    # inside the container is invisible to kubectl logs and to Loki, and is
+    # lost when the pod is replaced.
+    log.console = true
+    log.console.level = info
+    log.file = false
+
+  # Which optional parts of RabbitMQ to switch on. The trailing full stop is
+  # required: this is Erlang syntax, not a list.
+  #
+  # The metrics endpoint only. The management web interface is deliberately
+  # left off: it costs memory, and rabbitmq-diagnostics inside the pod answers
+  # the same questions about queues and consumers without exposing a website.
+  enabled_plugins: |
+    [rabbitmq_prometheus].

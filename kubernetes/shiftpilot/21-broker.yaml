@@ -1,0 +1,259 @@
+# ShiftPilot's message broker.
+#
+# In the production design this is Amazon MQ or SQS (decision still open). Here
+# it is RabbitMQ 4.4, run directly rather than by an operator, because a single
+# node has no clustering to manage and no failover to perform, and an operator
+# on K3s was measured on 2026-12-31 to cost roughly twice its declared request.
+# See ADR-0031.
+#
+# SIMULATED, NOT REAL. One broker on one node on one laptop. If this pod is
+# lost, every message not yet consumed is waiting on that one disk until it
+# comes back.
+
+---
+# Gives the pod a stable DNS name of its own: shiftpilot-broker-0 inside
+# shiftpilot-broker-headless. A StatefulSet requires one of these. Nothing
+# connects through it today, but RabbitMQ clustering is addressed by node name
+# rather than by a load-balanced address, so this is what a second node would
+# need.
+apiVersion: v1
+kind: Service
+metadata:
+  name: shiftpilot-broker-headless
+  namespace: shiftpilot
+  labels:
+    app.kubernetes.io/name: shiftpilot-broker
+    app.kubernetes.io/part-of: shiftpilot
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: shiftpilot-broker
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+
+---
+# What the application connects to. One address, routed to whichever pods are
+# ready, so the API and the worker never name a pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: shiftpilot-broker
+  namespace: shiftpilot
+  labels:
+    app.kubernetes.io/name: shiftpilot-broker
+    app.kubernetes.io/part-of: shiftpilot
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: shiftpilot-broker
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+    - name: metrics
+      port: 15692
+      targetPort: metrics
+
+---
+# A StatefulSet rather than a Deployment, for one reason that decides it: the
+# broker's stored messages and its own identity live on a disk, and only one
+# process may ever hold that disk. A Deployment's rolling update starts the
+# replacement before stopping the original, which would mean two brokers
+# pointed at the same files. A StatefulSet stops the old pod first.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: shiftpilot-broker
+  namespace: shiftpilot
+  labels:
+    app.kubernetes.io/name: shiftpilot-broker
+    app.kubernetes.io/part-of: shiftpilot
+spec:
+  serviceName: shiftpilot-broker-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shiftpilot-broker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shiftpilot-broker
+        app.kubernetes.io/part-of: shiftpilot
+    spec:
+      # Off the control plane node, for the same reason as the database: that
+      # machine runs the API server, the scheduler, the controller manager and
+      # etcd as one process on one disk.
+      nodeSelector:
+        workload: general
+
+      # Time to finish writing messages to disk and close connections. The
+      # default 30 is usually enough; 60 costs nothing when it is not needed.
+      terminationGracePeriodSeconds: 60
+
+      # THE IMAGE NAMES NO USER, SO IT WOULD RUN AS ROOT, AND THIS NAMESPACE
+      # REFUSES ROOT.
+      #
+      # Checked on 2027-01-02: the image's own metadata reports an empty user,
+      # which means root. Its build does however create a user and group
+      # numbered 999 called rabbitmq, and owns its data directory to them. So
+      # the identity exists and the image simply leaves the choice to whoever
+      # runs it. This is that choice.
+      #
+      # fsGroup hands the volume to group 999 as well, because a freshly
+      # provisioned directory arrives owned by root and a non-root process
+      # cannot write to its own disk without it.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: rabbitmq
+          # Tag and digest together. The tag says what this is, the digest
+          # fixes which bytes that tag meant on 2027-01-02.
+          #
+          # Series 4.4 because it is the only one with community support that
+          # does not end within weeks: 4.4 runs to July 2027, 4.3 to January
+          # 2027, and everything older has already ended.
+          image: docker.io/library/rabbitmq:4.4.2@sha256:af3a0072cf55bac9745554d5655efd2fe88ee796757977040f09b85f5f2bbf62
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: amqp
+              containerPort: 5672
+            - name: metrics
+              containerPort: 15692
+
+          env:
+            # THESE ONLY TAKE EFFECT ON THE VERY FIRST START.
+            #
+            # RabbitMQ reads them when it creates its internal database and
+            # never again. Changing the sealed secret later will not change the
+            # password; that takes rabbitmqctl, or deleting the volume.
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: shiftpilot-broker
+                  key: RABBITMQ_DEFAULT_USER
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: shiftpilot-broker
+                  key: RABBITMQ_DEFAULT_PASS
+
+            # Set explicitly because the image names no user, so it would
+            # otherwise be /root, which user 999 cannot write to. RabbitMQ
+            # keeps its cluster secret here and has to be able to create it.
+            - name: HOME
+              value: /var/lib/rabbitmq
+
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+            - name: config
+              mountPath: /etc/rabbitmq/rabbitmq.conf
+              subPath: rabbitmq.conf
+              readOnly: true
+            - name: config
+              mountPath: /etc/rabbitmq/enabled_plugins
+              subPath: enabled_plugins
+              readOnly: true
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              # No CPU limit. Throttling a broker turns into unexplained
+              # latency in everything that publishes to it, which is far harder
+              # to diagnose than a pod that was refused a core. Memory has a
+              # ceiling because running out of it has no graceful form.
+              memory: 512Mi
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            # readOnlyRootFilesystem is NOT set, and that is a real gap.
+            # The image's start-up script generates configuration into
+            # /etc/rabbitmq every boot, which a read-only root filesystem would
+            # prevent. Fixing it properly means writable mounts over
+            # /etc/rabbitmq and /tmp, which is worth doing once the broker is
+            # known to work. Tracked as gap 76.
+
+          # Boot takes fifteen to thirty seconds. The startup probe holds the
+          # liveness probe off until the broker answers once, so a slow start is
+          # never mistaken for a dead broker.
+          startupProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            periodSeconds: 10
+            failureThreshold: 30
+
+          # Cheap, and runs often. "Is the port accepting connections" is the
+          # question the Service actually needs answered before it sends
+          # traffic here.
+          readinessProbe:
+            tcpSocket:
+              port: amqp
+            periodSeconds: 10
+            failureThreshold: 3
+
+          # Expensive, so it runs rarely. Each call starts a separate Erlang
+          # runtime to ask the broker whether it is alive, which at every ten
+          # seconds would be a real share of a 512Mi ceiling.
+          livenessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            periodSeconds: 60
+            timeoutSeconds: 15
+            failureThreshold: 3
+
+      volumes:
+        - name: config
+          configMap:
+            name: shiftpilot-broker-config
+
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        # Messages here are short job notes, so the space is for RabbitMQ's own
+        # internal database rather than for the queue. Four gigabytes because
+        # this storage class cannot grow a volume afterwards, and it does not
+        # enforce the figure either: it hands out a directory on the node's
+        # disk, so this states intent rather than reserving anything.
+        resources:
+          requests:
+            storage: 4Gi
+
+---
+# Tells Prometheus to collect the broker's metrics.
+#
+# Picked up without further work because the Prometheus values were changed on
+# 2026-12-31 to accept every PodMonitor rather than only its own.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: shiftpilot-broker
+  namespace: shiftpilot
+  labels:
+    app.kubernetes.io/name: shiftpilot-broker
+    app.kubernetes.io/part-of: shiftpilot
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shiftpilot-broker
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
