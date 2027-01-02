@@ -1,0 +1,30 @@
+# Object storage, in a namespace of its own.
+#
+# Deliberately NOT inside shiftpilot. This is shared infrastructure that the
+# application reaches across a boundary, the same way an application reaches S3.
+# Database backups will want it too, which is the concrete reason: a second
+# consumer makes "part of ShiftPilot" untrue. ADR-0033.
+#
+# No LimitRange, for the same reason shiftpilot has none: every object here
+# declares its own requests, and a LimitRange would quietly supply defaults to a
+# manifest that forgot to.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: garage
+  labels:
+    app.kubernetes.io/part-of: platform
+
+    # POD SECURITY: RESTRICTED, ENFORCED FROM THE START.
+    #
+    # Different reasoning from shiftpilot, which began at baseline. There, the
+    # first workload was somebody else's image run by somebody else's operator
+    # and had never been checked against this standard. Here the only pod in the
+    # namespace is one written in this repository, so whether it complies is a
+    # question about our own manifest rather than a guess about a third party.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest

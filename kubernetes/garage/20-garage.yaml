@@ -1,0 +1,282 @@
+# Garage, the platform's object storage.
+#
+# In the production design this is Amazon S3: not a pod, not a namespace, not a
+# volume, not something anybody runs. Here it is one Garage node.
+#
+# Chosen on 2027-01-02 after MinIO's open source edition was found to have been
+# archived in February 2026 with no security patches since. ADR-0033.
+#
+# SIMULATED, NOT REAL. One node, one copy of every object, one disk, one laptop.
+# S3 stores each object across multiple facilities and advertises eleven nines of
+# durability. This stores one copy on one local-path volume with no recycle bin.
+# Nothing here should be described as durable.
+
+---
+# The StatefulSet's required companion, giving the pod a stable name of its own.
+# Nothing connects through it today. Garage nodes find each other by this kind of
+# name rather than through a load-balanced address, so a second node would need
+# it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: garage-headless
+  namespace: garage
+  labels:
+    app.kubernetes.io/name: garage
+    app.kubernetes.io/part-of: platform
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: garage
+  ports:
+    - name: rpc
+      port: 3901
+      targetPort: rpc
+
+---
+# What everything else talks to. From the shiftpilot namespace that is
+# http://garage.garage.svc.cluster.local:3900 — the first garage is the service,
+# the second is the namespace.
+apiVersion: v1
+kind: Service
+metadata:
+  name: garage
+  namespace: garage
+  labels:
+    app.kubernetes.io/name: garage
+    app.kubernetes.io/part-of: platform
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: garage
+  ports:
+    - name: s3
+      port: 3900
+      targetPort: s3
+    - name: admin
+      port: 3903
+      targetPort: admin
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: garage
+  namespace: garage
+  labels:
+    app.kubernetes.io/name: garage
+    app.kubernetes.io/part-of: platform
+spec:
+  serviceName: garage-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: garage
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: garage
+        app.kubernetes.io/part-of: platform
+    spec:
+      # Off the control plane node, same reasoning as the database and the
+      # broker: that machine runs the API server, scheduler, controller manager
+      # and etcd as one process on one disk.
+      nodeSelector:
+        workload: general
+
+      terminationGracePeriodSeconds: 30
+
+      # THE IMAGE DECLARES NO USER, SO IT WOULD RUN AS ROOT.
+      #
+      # Checked on 2027-01-02: the image reports an empty user. Unlike the
+      # RabbitMQ image, this one almost certainly defines no users at all, being
+      # a single Rust binary in a near-empty image. That is not a problem. A
+      # user number needs no name behind it unless something looks it up, and
+      # nothing here does.
+      #
+      # 1000 is chosen rather than found. fsGroup hands the volume to the same
+      # group, because a newly provisioned directory arrives owned by root.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: garage
+          # Tag and digest. The tag says what it is, the digest fixes which
+          # bytes that tag meant on 2027-01-02.
+          image: docker.io/dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+          imagePullPolicy: IfNotPresent
+
+          # The image's own command is /garage server. These two flags are added
+          # and they are the reason this deployment needs no bootstrap step at
+          # all. Available since v2.3.0.
+          #
+          # --single-node assigns its own cluster layout. Without it Garage
+          # refuses to serve anything until a person runs layout assign and
+          # layout apply by hand, which has no automation.
+          #
+          # --default-bucket creates the access key and the bucket from the
+          # three environment variables below, on first start only. Same shape
+          # as the broker's initial login.
+          command: ["/garage"]
+          args: ["server", "--single-node", "--default-bucket"]
+
+          ports:
+            - name: s3
+              containerPort: 3900
+            - name: rpc
+              containerPort: 3901
+            - name: admin
+              containerPort: 3903
+
+          env:
+            # Used between Garage nodes. There is one node, so nothing uses it
+            # today, and Garage will not start without it.
+            - name: GARAGE_RPC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: garage
+                  key: GARAGE_RPC_SECRET
+            # Guards the administrative side of port 3903. /metrics is
+            # deliberately not guarded; see the settings file.
+            - name: GARAGE_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: garage
+                  key: GARAGE_ADMIN_TOKEN
+
+            # THESE THREE TAKE EFFECT ON FIRST START ONLY, exactly like the
+            # broker's login. Changing them later changes nothing; that takes
+            # the garage command line, or deleting the volume.
+            - name: GARAGE_DEFAULT_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: garage
+                  key: GARAGE_DEFAULT_ACCESS_KEY
+            - name: GARAGE_DEFAULT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: garage
+                  key: GARAGE_DEFAULT_SECRET_KEY
+            - name: GARAGE_DEFAULT_BUCKET
+              value: shiftpilot-photos
+
+            # The image sets garage=info already. Stated here so that turning
+            # logging up during an incident is an edit to this file rather than
+            # a discovery that the variable exists.
+            - name: RUST_LOG
+              value: garage=info
+
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/garage
+            - name: config
+              mountPath: /etc/garage.toml
+              subPath: garage.toml
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+
+          resources:
+            requests:
+              cpu: 100m
+              # A STATED MINIMUM, NOT A MEASUREMENT. The project's own
+              # documentation suggests about a gigabyte, which is a
+              # recommendation for a real deployment rather than an observation
+              # of an idle single node. 192Mi is a deliberate guess to be
+              # corrected the moment this has settled, the same way the broker's
+              # 256Mi became 160Mi today.
+              memory: 192Mi
+            limits:
+              # No CPU limit, same reasoning as the database and the broker:
+              # throttling storage turns into unexplained slowness everywhere
+              # that touches it.
+              memory: 512Mi
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            # READ-ONLY ROOT FILESYSTEM, unlike the broker.
+            #
+            # Garage writes only into its two data directories, which are on the
+            # volume, and reads its settings from a file mounted read-only. There
+            # is nothing it needs to write elsewhere. /tmp is provided anyway as
+            # a small scratch area, because multipart uploads are the kind of
+            # thing that stages to a temporary file and finding that out from a
+            # failed upload would be a poor way to learn it.
+            readOnlyRootFilesystem: true
+
+          # DELIBERATELY CRUDE, AND TEMPORARY.
+          #
+          # The right check is an HTTP request to /health on the admin port,
+          # which is what that endpoint exists for. It is not used here because
+          # it has not been verified by hand on this version, and today already
+          # demonstrated what an unverified check costs: a perfectly healthy
+          # service killed every five minutes.
+          #
+          # So these ask only whether the port is open, which is weak and true.
+          # Once /health has been called with curl and seen to answer without a
+          # credential, readiness moves to it. Gap 80.
+          startupProbe:
+            tcpSocket:
+              port: s3
+            periodSeconds: 5
+            failureThreshold: 24
+
+          readinessProbe:
+            tcpSocket:
+              port: s3
+            periodSeconds: 10
+            failureThreshold: 3
+
+          livenessProbe:
+            tcpSocket:
+              port: s3
+            periodSeconds: 30
+            failureThreshold: 3
+
+      volumes:
+        - name: config
+          configMap:
+            name: garage-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        # Eight gigabytes because local-path cannot grow a volume afterwards and
+        # does not enforce the figure either: it hands out a directory on the
+        # node's disk. A declaration of intent rather than a reservation.
+        resources:
+          requests:
+            storage: 8Gi
+
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: garage
+  namespace: garage
+  labels:
+    app.kubernetes.io/name: garage
+    app.kubernetes.io/part-of: platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: garage
+  podMetricsEndpoints:
+    - port: admin
+      path: /metrics
+      interval: 30s

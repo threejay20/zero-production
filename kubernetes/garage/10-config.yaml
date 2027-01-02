@@ -1,0 +1,60 @@
+# Garage's settings file.
+#
+# Every secret is deliberately absent from this file and supplied through
+# environment variables instead, which Garage documents as overriding the file.
+# This ConfigMap is therefore safe to read.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-config
+  namespace: garage
+  labels:
+    app.kubernetes.io/name: garage
+    app.kubernetes.io/part-of: platform
+data:
+  garage.toml: |
+    # Both directories live on the one volume. Garage keeps an index in the
+    # first and the object contents in the second, and separating them is how it
+    # expects to be run even when they share a disk.
+    metadata_dir = "/var/lib/garage/meta"
+    data_dir = "/var/lib/garage/data"
+
+    # The default since v0.9.0, stated explicitly so a future upgrade changing
+    # the default is a decision rather than a surprise. The alternatives are
+    # sqlite, which is slower, and fjall, which is experimental.
+    db_engine = "lmdb"
+
+    # ONE COPY. There is one node, so there is nowhere for a second copy to go.
+    # Passing --single-node sets this too; it is written here as well so that
+    # reading this file tells the truth about what is running.
+    replication_factor = 1
+
+    rpc_bind_addr = "[::]:3901"
+
+    # CUT DOWN FROM A 256 MiB DEFAULT.
+    #
+    # Garage buffers incoming blocks in memory before writing them to disk. The
+    # default is a quarter of a gigabyte, which on this node is a meaningful
+    # share of everything left. Photographs arriving one at a time do not need
+    # it. Raise it if a load test shows writes queueing.
+    block_ram_buffer_max = "32MiB"
+
+    [s3_api]
+    api_bind_addr = "[::]:3900"
+    # Clients must be configured with this exact region or signing fails. It is
+    # not an AWS region and has no meaning beyond matching.
+    s3_region = "garage"
+    # root_domain is deliberately unset, which leaves path-style addressing on.
+    # Virtual-host style would need a wildcard DNS name and a certificate for
+    # every bucket, and buys nothing here.
+
+    [admin]
+    # Serves /health and /metrics. Binding it is what starts the admin server at
+    # all; leave it out and there are no metrics.
+    api_bind_addr = "[::]:3903"
+    # metrics_token is deliberately unset, so /metrics needs no credential.
+    # That is a real decision and not an oversight: requiring one would mean
+    # handing Prometheus a token, and the figures exposed are bucket names,
+    # object counts and request rates rather than anything secret. The control
+    # that belongs here is a NetworkPolicy on this namespace, which does not
+    # exist yet. Gap 79.
